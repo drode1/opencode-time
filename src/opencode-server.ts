@@ -16,7 +16,7 @@ async function localMessageApi(signal: AbortSignal) {
 }
 
 export default Plugin.define({
-	id: "@eremezov/opencode-time",
+	id: "time",
 	async setup(ctx) {
 		await ctx.tool.transform((editor) => {
 			for (const name of ["time_list", "time_last"] as const) {
