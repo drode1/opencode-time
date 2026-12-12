@@ -1,0 +1,12 @@
+id = "time-extension"
+name = "Time Extension"
+version = "0.10.7"
+contract = "1.15"
+description = "Учёт времени текущей сессии"
+
+[[stores]]
+name = "tracks"
+scope = "session"
+
+[[stores]]
+name = "cutoffs"

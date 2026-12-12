@@ -1,0 +1,23 @@
+{
+	"title": "Session time",
+	"open": "Show session time",
+	"missing": "Session unavailable.",
+	"error": "Could not load session time. Reopen to retry.",
+	"loading": "Loading…",
+	"empty": "No completed executions.",
+	"background": "Background runs",
+	"backgroundRun": "Background run",
+	"untitledRun": "Untitled run",
+	"clear": "Clear",
+	"д": "d",
+	"ч": "h",
+	"м": "m",
+	"с": "s",
+	"Sun": "Sun",
+	"Mon": "Mon",
+	"Tue": "Tue",
+	"Wed": "Wed",
+	"Thu": "Thu",
+	"Fri": "Fri",
+	"Sat": "Sat"
+}

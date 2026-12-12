@@ -1,0 +1,22 @@
+{
+	"version": "0.10.7",
+	"files": [
+		{
+			"path": "package.json",
+			"field": "version"
+		},
+		{
+			"path": "package-lock.json",
+			"field": "version"
+		},
+		{
+			"path": "package-lock.json",
+			"field": "packages[\"\"].version"
+		},
+		{
+			"path": "plugins/time-extension/plugin.toml",
+			"field": "version"
+		}
+	],
+	"artifacts": ["dist"]
+}
