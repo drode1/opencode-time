@@ -8,13 +8,13 @@
 		"./gui-experimental": "./dist/gui-experimental.cjs"
 	},
 	"scripts": {
-		"build": "vite build",
+		"bundle": "vite build",
 		"test": "vitest run",
 		"lint": "biome check .",
 		"typecheck": "tsc --noEmit",
 		"version:bump": ".deploy/bump-version.sh",
 		"version:check": ".deploy/validate-versions.sh",
-		"check": "npm run lint && npm run typecheck && npm run build && npm test && npm run version:check"
+		"check": "npm run lint && npm run typecheck && npm run bundle && npm test && npm run version:check"
 	},
 	"overrides": {
 		"cross-spawn": "7.1.2",
