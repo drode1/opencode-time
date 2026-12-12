@@ -22,3 +22,4 @@ npm run check
 
 Файлы `.forgejo/workflows/ci.yml` и `.deploy/` соответствуют общему эталону Forgejo. Auto-release не требует ручной записи в CHANGELOG.
 - Сборка называется `bundle`. Не добавляй в `package.json` скрипты `build`, `prepare`, `prepack`, `install`, `preinstall`, `postinstall`: при установке из Git npm тогда запускает вложенный `npm install`, а Rune его не выполняет и не загружает плагин.
+- Пакеты, которые серверный код импортирует при выполнении (`@opencode/client`, `effect`), держи в `dependencies`: OpenCode ставит плагин из Git без devDependencies.
