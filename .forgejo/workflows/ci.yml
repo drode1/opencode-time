@@ -31,6 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           npm run check
+          npm pack --dry-run --ignore-scripts
           git diff --check
 
   release:
