@@ -1,49 +1,80 @@
 # OpenCode Time
 
-Плагин учитывает активное время ходов OpenCode. Репозиторий содержит OpenCode-интеграцию и UI-плагин Rune. OMP-расширение публикуется отдельно в `time-extension`.
+> **Disclaimer.** This is an independent plugin. It is not affiliated with, endorsed by or maintained by the OpenCode project or Anomaly.
+>
+> **Дисклеймер.** Это независимый плагин. Он не связан с проектом OpenCode и компанией Anomaly, не одобрен и не поддерживается ими.
 
-Версия исходного кода - `0.10.7`. Forgejo выпускает только теги `vX.Y.Z`. Релизный тег содержит исходный код и собранный каталог `dist/`.
+[English](#english) · [Русский](#русский)
 
-## OpenCode Desktop
+## English
 
-Подключите репозиторий из локального mirror точным тегом в `opencode.json`:
+Tracks the active time of OpenCode turns. The repository holds the OpenCode integration and a Rune UI plugin. A release tag contains the source and the built `dist/`.
+
+### OpenCode Desktop
+
+Add an exact tag to `opencode.json`:
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "git+file://{env:HOME}/.local/share/opencode-plugin-mirrors/opencode-time.git#v0.10.7"
+    "git+https://github.com/drode1/opencode-time.git#vX.Y.Z"
   ]
 }
 ```
 
-Перед подключением сверьте peeled SHA тега с release-коммитом `main`. Не используйте движущуюся ветку.
+The timer shows the time of the current turn. Click it or run `/time` to open the history. `/time-reset` resets the counter or hides earlier intervals; it does not change the chat history. The agent gets the `time_list` and `time_last` tools, which read the root session history through the local OpenCode service.
 
-Таймер показывает суммарное активное время текущей сессии, включая текущий ход. Клик по таймеру или `/time` открывает историю завершённых ходов. `/time-reset` сбрасывает счётчик или скрывает более ранние интервалы. Сброс не меняет историю чата.
+### Rune Desktop
 
-Инструменты `time_list` и `time_last` доступны агенту. Они читают историю корневой сессии, в том числе до компактизации, через API локального фонового сервиса OpenCode. В standalone-режиме без такого сервиса они помечают, что показан только текущий контекст.
+Download `time-extension-rune-plugin-vX.Y.Z.zip` from [Releases](https://github.com/drode1/opencode-time/releases) or take `plugins/time-extension` from the tag, and copy it to `<data>/plugins/time-extension/`. On macOS `<data>` is `~/Library/Application Support/rune-opencode`. No build is needed. Allow the plugin on first start.
 
-## Rune Desktop
+### Development
 
-Для постоянной установки скопируйте каталог `plugins/time-extension` в `<data>/plugins/time-extension/`. В macOS каталог данных находится в `~/Library/Application Support/rune-opencode`. Сборка не требуется. При первом запуске подтвердите включение плагина.
-
-В OpenCode Dev плашка над полем ввода показывает суммарное активное время текущей сессии. Паузы между ходами и ожидание ответа на вопрос агента в сумму не входят.
-
-<img src="docs/screenshots/timer.png" width="106" alt="Таймер сессии: 7 мин 55 с">
-
-Нажмите на плашку или введите `/time`, чтобы открыть **Session time**. В примере три завершённых хода заняли 2 мин 35 с, 3 мин 54 с и 1 мин 26 с. Их сумма совпадает с показанием таймера.
-
-<img src="docs/screenshots/session-time.png" width="504" alt="Session time: время начала и окончания, длительность и запрос для каждого хода">
-
-Кнопка «Очистить» сбрасывает таймер и скрывает прежние интервалы этой сессии.
-
-## Разработка
-
-```bash
+```sh
 npm ci
 npm run check
 ```
 
-`npm run check` запускает lint, проверку типов, Vite-сборку, поведенческие тесты и проверку версий. Сборка не запускается повторно во время тестов.
+### License
 
-`.version-bump.json` синхронизирует версии пакета, lockfile и Rune manifest. CI включает `dist/` в release-коммит и публикует только тег `vX.Y.Z`. `.deploy/` и workflow следуют общему эталону Forgejo. Запись в CHANGELOG не требуется для авто-релиза.
+MIT, see [LICENSE](LICENSE).
+
+## Русский
+
+Плагин учитывает активное время ходов OpenCode. Репозиторий содержит интеграцию для OpenCode и UI-плагин Rune. Релизный тег содержит исходный код и собранный каталог `dist/`.
+
+### OpenCode Desktop
+
+Подключите точный тег в `opencode.json`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    "git+https://github.com/drode1/opencode-time.git#vX.Y.Z"
+  ]
+}
+```
+
+Таймер показывает время текущего хода. Клик по таймеру или `/time` открывает историю. `/time-reset` сбрасывает счётчик или скрывает более ранние интервалы, историю чата он не меняет. Агенту доступны инструменты `time_list` и `time_last`, они читают историю корневой сессии через локальный сервис OpenCode.
+
+### Rune Desktop
+
+Скачайте `time-extension-rune-plugin-vX.Y.Z.zip` из [Releases](https://github.com/drode1/opencode-time/releases) или возьмите `plugins/time-extension` из тега и скопируйте в `<data>/plugins/time-extension/`. В macOS `<data>` — `~/Library/Application Support/rune-opencode`. Сборка не нужна. При первом запуске подтвердите включение плагина.
+
+### Разработка
+
+```sh
+npm ci
+npm run check
+```
+
+### Лицензия
+
+MIT, см. [LICENSE](LICENSE).
+
+## Screenshots / Скриншоты
+
+<img src="docs/screenshots/timer.png" width="106" alt="Таймер сессии: 7 мин 55 с">
+<img src="docs/screenshots/session-time.png" width="504" alt="Session time: время начала и окончания, длительность и запрос для каждого хода">
