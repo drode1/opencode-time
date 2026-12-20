@@ -18,7 +18,5 @@
 			"field": "version"
 		}
 	],
-	"artifacts": [
-		"dist"
-	]
+	"artifacts": []
 }
