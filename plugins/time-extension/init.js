@@ -156,7 +156,7 @@ module.exports = plugin.defineWindow((ctx) => {
 					? activeMs(runs.start, system.Now(), runs.waits)
 					: 0;
 			return {
-				icon: "clock",
+				icon: "session-clock",
 				label: runs
 					? runs.total + live < 1000
 						? `0 ${tr("ч")}`
@@ -345,7 +345,7 @@ module.exports = plugin.defineWindow((ctx) => {
 				{ w: "full", maxH: 460, shrink: true, minH: 0, px: 12, gap: 8, py: 12 },
 				[
 					ui.row({ align: "center", shrink: false, gap: 8, pl: 4, pr: 4 }, [
-						ui.icon("clock", { size: 17, color: "icon-strong" }),
+						ui.icon("session-clock", { size: 17, color: "icon-strong" }),
 						ui.text(tr("title"), {
 							...ink,
 							size: 16,
@@ -363,6 +363,7 @@ module.exports = plugin.defineWindow((ctx) => {
 					ui.row({ justify: "end", shrink: false, pr: 4 }, [
 						ui.button({
 							text: tr("clear"),
+							variant: "danger",
 							disabled:
 								!available ||
 								(!available.completed.length && available.start === undefined),
