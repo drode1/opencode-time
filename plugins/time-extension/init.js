@@ -178,13 +178,14 @@ module.exports = plugin.defineWindow((ctx) => {
 		},
 	});
 	const ink = { color: "text-strong", weight: "regular", size: 14 };
-	function cross(view, label, action) {
+	function cross(view, label, action, destructive = true) {
 		return ui.iconButton({
 			icon: "close",
 			label,
 			help: label,
 			size: "small",
-			variant: "ghost-muted",
+			variant: "ghost",
+			color: destructive ? "status-danger" : "icon-strong",
 			onPress: view.Handler(action),
 		});
 	}
@@ -243,10 +244,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		}
 		return ui.virtualList({
 			w: "full",
-			h: Math.min(
-				360,
-				rows.reduce((sum, row) => sum + (row.entry ? 66 : 42), 0),
-			),
+			grow: 1,
 			minH: 0,
 			shrink: true,
 			scrollY: true,
@@ -260,6 +258,7 @@ module.exports = plugin.defineWindow((ctx) => {
 				const base = {
 					w: "full",
 					radius: 8,
+					border: "border-weak",
 					align: "center",
 					gap: 8,
 					pl: 10,
@@ -271,10 +270,10 @@ module.exports = plugin.defineWindow((ctx) => {
 					return ui.row(
 						{ ...base, fill: index % 2 ? "surface-2" : "surface-1" },
 						[
-							ui.text(entry.interval, { ...ink, w: 112, wrap: true }),
+							ui.text(entry.interval, { ...ink, w: 103, wrap: true }),
 							ui.text(duration(entry.elapsed, tr), {
 								...ink,
-								w: 105,
+								w: 78,
 								wrap: true,
 							}),
 							ui.text(entry.title, {
@@ -312,7 +311,7 @@ module.exports = plugin.defineWindow((ctx) => {
 									size: 16,
 									color: "icon-strong",
 								}),
-								ui.text(day.title, { ...ink, grow: 1 }),
+								ui.text(day.title, { ...ink, weight: "semibold", grow: 1 }),
 								ui.text(duration(day.total, tr), ink),
 							],
 						),
@@ -328,7 +327,8 @@ module.exports = plugin.defineWindow((ctx) => {
 	const dialog = ctx.AddDialog({
 		id: "history",
 		title: tr("title"),
-		size: "tall",
+		size: "large",
+		radius: 11,
 		render: (view, props) => {
 			const session = sessions.Get(props.data.sessionId);
 			const state = session && history(session);
@@ -342,28 +342,39 @@ module.exports = plugin.defineWindow((ctx) => {
 						? "loading"
 						: "empty";
 			return ui.col(
-				{ w: "full", maxH: 460, shrink: true, minH: 0, px: 12, gap: 8, py: 12 },
+				{ w: "full", h: "full", shrink: true, minH: 0, px: 12, gap: 8, py: 12 },
 				[
 					ui.row({ align: "center", shrink: false, gap: 8, pl: 4, pr: 4 }, [
 						ui.icon("session-clock", { size: 17, color: "icon-strong" }),
 						ui.text(tr("title"), {
 							...ink,
-							size: 16,
+							size: 17,
+							weight: "semibold",
 							role: "heading",
 							grow: 1,
 						}),
-						cross(view, tr("close"), () => dialogs.Close()),
+						cross(view, tr("close"), () => dialogs.Close(), false),
 					]),
 					available?.completed.length
 						? renderRows(view, session, state)
-						: ui.row({ align: "center", minH: 64, justify: "center", gap: 8 }, [
-								loading && ui.loader({ w: 16, h: 16 }),
-								ui.text(tr(message), ink),
-							]),
+						: ui.row(
+								{
+									align: "center",
+									minH: 64,
+									grow: 1,
+									justify: "center",
+									gap: 8,
+								},
+								[
+									loading && ui.loader({ w: 16, h: 16 }),
+									ui.text(tr(message), ink),
+								],
+							),
 					ui.row({ justify: "end", shrink: false, pr: 4 }, [
 						ui.button({
 							text: tr("clear"),
 							variant: "danger",
+							h: 31,
 							disabled:
 								!available ||
 								(!available.completed.length && available.start === undefined),
