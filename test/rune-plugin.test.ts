@@ -149,7 +149,7 @@ it("loads completed server executions in order and groups them by date with conf
 		][]
 	)[0][0].render;
 	expect(dialog.mock.calls[0]).toEqual([
-		expect.objectContaining({ size: "tall" }),
+		expect.objectContaining({ size: "large", radius: 11 }),
 	]);
 	type Node = {
 		text?: string;
@@ -195,6 +195,14 @@ it("loads completed server executions in order and groups them by date with conf
 		readFileSync("plugins/time-extension/locales/en.json", "utf8"),
 	);
 	expect(texts()).toContain("Session time");
+	expect(nodes()).toContainEqual(
+		expect.objectContaining({ text: "Session time", weight: "semibold" }),
+	);
+	for (const prefix of ["Delete entry", "Delete entire day"]) {
+		expect(nodes().find((n) => n.label?.startsWith(prefix))).toMatchObject({
+			color: "status-danger",
+		});
+	}
 	expect(texts()).toContain("Background run");
 	expect(show({ sessionId: "A" }).label).toBe("1 m 12 s");
 	for (const name of ["Delete entry", "Delete entire day", "Clear"]) {
