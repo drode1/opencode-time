@@ -56,7 +56,6 @@ module.exports = {
 	totalMs,
 	formatTrackRange,
 	exportTracks,
-	historyLines,
 };
 
 function duration(ms, tr = (value) => value) {
@@ -100,10 +99,10 @@ function activeMs(start, end, waits = []) {
 	return active + Math.max(0, end - cursor);
 }
 
-function runsSince(runs, cutoff) {
-	if (!cutoff) return runs;
+function runsSince(runs, cutoff, removed = new Set()) {
+	if (!cutoff && !removed.size) return runs;
 	const completed = runs.completed
-		.filter((r) => r.endedAt > cutoff)
+		.filter((r) => !removed.has(r.id) && (!cutoff || r.endedAt > cutoff))
 		.map((r) => ({ ...r, startedAt: Math.max(r.startedAt, cutoff) }));
 	return {
 		waits: runs.waits,
@@ -117,66 +116,35 @@ function runsSince(runs, cutoff) {
 }
 module.exports.runsSince = runsSince;
 
-/** @param {{startedAt:number, endedAt:number, waits?:readonly Wait[], prompt?:string, background?:boolean}[]} rows */
-function historyLines(
-	rows,
-	offset,
-	tr = (value) => value,
-	formatElapsed = (ms) => duration(ms, tr),
-	rangeSeparator = " → ",
-) {
-	const lines = [];
-	let day = "";
-	let backgroundCount = 0;
-	let backgroundMs = 0;
-	const finishDay = () => {
-		if (!backgroundCount) return;
-		lines.push({
-			heading: false,
-			text: `${tr("background")}: ${backgroundCount} · ${formatElapsed(backgroundMs)}`,
-		});
-		backgroundCount = 0;
-		backgroundMs = 0;
-	};
+function historyDays(rows, offset, tr) {
+	const groups = new Map();
 	const local = (at) => new Date(at + offset(at) * 1000);
-	for (const { startedAt, endedAt, waits, prompt, background } of rows) {
-		const a = local(startedAt),
-			b = local(endedAt);
-		const start = a.toISOString(),
-			end = b.toISOString();
-		if (day !== start.slice(0, 10)) {
-			finishDay();
-			day = start.slice(0, 10);
-			lines.push({
-				heading: true,
-				text: `${day} (${tr(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][a.getUTCDay()])})`,
+	for (const row of rows) {
+		const a = local(row.startedAt),
+			start = a.toISOString(),
+			end = local(row.endedAt).toISOString();
+		const date = start.slice(0, 10);
+		if (!groups.has(date))
+			groups.set(date, {
+				date,
+				title: `${date} (${tr(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][a.getUTCDay()])})`,
+				total: 0,
+				entries: [],
 			});
-		}
-		const elapsed = activeMs(startedAt, endedAt, waits);
-		if (background && elapsed < 10_000) {
-			backgroundCount++;
-			backgroundMs += elapsed;
-			continue;
-		}
-		const firstLine = prompt?.trim().split("\n", 1)[0]?.trim();
-		const title =
-			firstLine && firstLine.length > 100
-				? `${firstLine.slice(0, 99).trimEnd()}…`
-				: firstLine;
-		const endLabel = end.startsWith(day)
+		const day = groups.get(date);
+		const elapsed = activeMs(row.startedAt, row.endedAt, row.waits);
+		const finish = end.startsWith(date)
 			? end.slice(11, 16)
 			: end.slice(0, 16).replace("T", " ");
-		lines.push({
-			heading: false,
-			text: `${start.slice(11, 16)}${rangeSeparator}${endLabel} - ${formatElapsed(elapsed)} · ${title || tr(background ? "backgroundRun" : "untitledRun")}`,
+		day.total += elapsed;
+		day.entries.push({
+			id: row.id,
+			interval: `${start.slice(11, 16)} → ${finish}`,
+			elapsed,
+			title: row.prompt || tr(row.background ? "backgroundRun" : "untitledRun"),
 		});
 	}
-	finishDay();
-	const blocks = [];
-	for (const line of lines) {
-		if (line.heading || !blocks.length) blocks.push([line]);
-		else blocks.at(-1).push(line);
-	}
-	return blocks.reverse().flat();
+	return [...groups.values()].reverse();
 }
+module.exports.historyDays = historyDays;
 module.exports.duration = duration;
