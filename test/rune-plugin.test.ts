@@ -25,7 +25,7 @@ function load(
 	return module.exports;
 }
 
-it("loads completed server executions in order and groups them by date without manual controls", async () => {
+it("loads completed server executions in order and groups them by date with confirmation and scoped totals", async () => {
 	const first = Date.UTC(2026, 11, 6, 10, 15);
 	const request = vi
 		.fn()
@@ -95,7 +95,11 @@ it("loads completed server executions in order and groups them by date without m
 			RoutedChanged: { Connect: vi.fn() },
 		},
 		System: { Now: () => now, UtcOffset: () => 0 },
-		Dialog: { Open: vi.fn(), Close: vi.fn() },
+		Dialog: {
+			ConfirmAsync: vi.fn().mockResolvedValue(true),
+			Open: vi.fn(),
+			Close: vi.fn(),
+		},
 	};
 	const pill = vi.fn(() => ({ Refresh: vi.fn() })),
 		dialog = vi.fn(() => ({ Refresh: vi.fn() }));
@@ -103,7 +107,11 @@ it("loads completed server executions in order and groups them by date without m
 		"./tracks": load("tracks"),
 		"@opencode/plugin": { defineWindow: (fn: unknown) => fn },
 		"@opencode/ui": {
-			row: (_: unknown, c: unknown[]) => c,
+			row: (p: object, c: unknown[]) => [p, ...c],
+			icon: () => null,
+			iconButton: (p: object) => p,
+			virtualList: (p: { count: number; renderRow: (i: number) => unknown }) =>
+				Array.from({ length: p.count }, (_, i) => p.renderRow(i)),
 			button: (p: { text: string; onPress: () => void }) => p,
 			loader: (p: object) => ({ loader: p }),
 			dialogHeader: (p: { title: string }) => p.title,
@@ -131,9 +139,9 @@ it("loads completed server executions in order and groups them by date without m
 	const show = (
 		pill.mock.calls as unknown as [{ show: (p: object) => { label: string } }][]
 	)[0][0].show;
-	expect(show({ sessionId: "A" }).label).toBe("⏱ —");
+	expect(show({ sessionId: "A" }).label).toBe("—");
 	await vi.waitFor(() =>
-		expect(show({ sessionId: "A" }).label).toBe("⏱ 1 м 12 с"),
+		expect(show({ sessionId: "A" }).label).toBe("1 м 12 с"),
 	);
 	const render = (
 		dialog.mock.calls as unknown as [
@@ -141,54 +149,72 @@ it("loads completed server executions in order and groups them by date without m
 		][]
 	)[0][0].render;
 	expect(dialog.mock.calls[0]).toEqual([
-		expect.objectContaining({ size: "normal" }),
+		expect.objectContaining({ size: "tall" }),
 	]);
-	const content = render(
-		{ Handler: (fn: unknown) => fn },
-		{ data: { sessionId: "A" } },
-	) as [string, string[], { text: string; onPress: () => void }[]];
-	expect(content).toEqual([
+	type Node = {
+		text?: string;
+		label?: string;
+		onPress?: () => Promise<void>;
+		disabled?: boolean;
+	};
+	const nodes = () =>
+		(
+			render(
+				{ Handler: (fn: unknown) => fn },
+				{ data: { sessionId: "A" } },
+			) as unknown[]
+		)
+			.flat(Infinity)
+			.filter(Boolean) as Node[];
+	const texts = () =>
+		nodes()
+			.map((n) => n.text)
+			.filter(Boolean);
+	const press = async (prefix: string) => {
+		const target = nodes().find(
+			(n) => n.onPress && (n.label || n.text)?.startsWith(prefix),
+		);
+		expect(target).toBeDefined();
+		await target?.onPress?.();
+	};
+	expect(texts()).toEqual([
 		"Время сессии",
-		[
-			expect.objectContaining({
-				text: "2026-12-06 (Вс)",
-				role: "heading",
-				mt: 0,
-				size: 15.972,
-			}),
-			expect.objectContaining({
-				text: "10:15 → 10:16 - 1 м 5 с · Проверить CI",
-				size: 14.52,
-			}),
-			expect.objectContaining({ text: "Служебные ходы: 2 · 5 с" }),
-			expect.objectContaining({
-				text: "2026-12-05 (Сб)",
-				role: "heading",
-				mt: 19,
-			}),
-			expect.objectContaining({
-				text: "10:15 → 10:15 - 1 с · Подтвердить релиз",
-				lineHeight: 19,
-			}),
-			expect.objectContaining({ text: "Служебные ходы: 1 · 1 с" }),
-		],
-		[expect.objectContaining({ text: "Очистить" })],
+		"2026-12-06 (Вс)",
+		"1 м 10 с",
+		"2026-12-05 (Сб)",
+		"2 с",
+		"Очистить",
 	]);
+	await press("2026-12-06");
+	expect(texts()).toContain("10:15 → 10:16");
+	expect(texts()).toContain("1 м 5 с");
+	expect(texts()).toContain("Проверить CI");
+	expect(texts().filter((t) => t === "Служебный ход")).toHaveLength(2);
+	expect(texts()).not.toContain("Подтвердить релиз");
 	catalog = JSON.parse(
 		readFileSync("plugins/time-extension/locales/en.json", "utf8"),
 	);
-	expect(show({ sessionId: "A" }).label).toBe("⏱ 1 m 12 s");
-	const english = render(
-		{ Handler: (fn: unknown) => fn },
-		{ data: { sessionId: "A" } },
-	) as typeof content;
-	expect(english[0]).toBe("Session time");
-	expect(english[1]).toContainEqual(
-		expect.objectContaining({ text: "Background runs: 2 · 5 s" }),
-	);
-	expect(english[2][0].text).toBe("Clear");
-	content[2][0].onPress();
-	expect(show({ sessionId: "A" }).label).toBe("⏱ 0 s");
+	expect(texts()).toContain("Session time");
+	expect(texts()).toContain("Background run");
+	expect(show({ sessionId: "A" }).label).toBe("1 m 12 s");
+	for (const name of ["Delete entry", "Delete entire day", "Clear"]) {
+		service.Dialog.ConfirmAsync.mockResolvedValueOnce(false);
+		await press(name);
+		expect(cutoffs).toEqual({ other: 123 });
+	}
+	await press("Delete entry? 10:15");
+	expect(texts()).not.toContain("Проверить CI");
+	expect(texts()).toContain("5 s");
+	expect(show({ sessionId: "A" }).label).toBe("7 s");
+	await press("Delete entire day? 2026-12-06");
+	expect(texts()).toContain("Подтвердить релиз");
+	expect(texts()).not.toContain("2026-12-06 (Sun)");
+	expect(show({ sessionId: "A" }).label).toBe("2 s");
+	await press("Clear");
+	expect(show({ sessionId: "A" }).label).toBe("0 h");
+	expect(texts()).toContain("No completed executions.");
+	expect(nodes().find((n) => n.text === "Clear")?.disabled).toBe(true);
+	expect(service.Dialog.ConfirmAsync).toHaveBeenCalledTimes(6);
 	expect(cutoffs).toEqual({
 		other: 123,
 		[JSON.stringify(["local", "A"])]: first + 70000,
@@ -210,14 +236,14 @@ it("loads completed server executions in order and groups them by date without m
 	const user = { type: "user", time: { created: now } };
 	request.mockResolvedValueOnce({ ok: true, json: { data: [question, user] } });
 	now += 10000;
-	await vi.waitFor(() => expect(show({ sessionId: "A" }).label).toBe("⏱ 2 s"));
+	await vi.waitFor(() => expect(show({ sessionId: "A" }).label).toBe("2 s"));
 	now += 60000;
-	expect(show({ sessionId: "A" }).label).toBe("⏱ 2 s");
+	expect(show({ sessionId: "A" }).label).toBe("2 s");
 	question.content[0].time.completed = now;
 	session.messagesVersion++;
 	request.mockResolvedValueOnce({ ok: true, json: { data: [question, user] } });
 	now += 3000;
-	await vi.waitFor(() => expect(show({ sessionId: "A" }).label).toBe("⏱ 5 s"));
+	await vi.waitFor(() => expect(show({ sessionId: "A" }).label).toBe("5 s"));
 });
 
 it("formats seconds, minutes, hours and days", () => {
@@ -264,11 +290,12 @@ it("keeps only time after clearing, including a run that crosses the cutoff", ()
 });
 
 it("показывает новые дни выше старых в истории", () => {
-	const { historyLines } = load("tracks") as {
-		historyLines: (
+	const { historyDays } = load("tracks") as {
+		historyDays: (
 			rows: { startedAt: number; endedAt: number }[],
 			offset: () => number,
-		) => { heading: boolean; text: string }[];
+			tr: (s: string) => string,
+		) => { date: string }[];
 	};
 	const rows = [
 		{
@@ -280,8 +307,31 @@ it("показывает новые дни выше старых в истори
 			endedAt: Date.UTC(2026, 11, 7, 10, 5),
 		},
 	];
-	const headings = historyLines(rows, () => 0)
-		.filter((line) => line.heading)
-		.map((line) => line.text.slice(0, 10));
+	const headings = historyDays(
+		rows,
+		() => 0,
+		(s: string) => s,
+	).map((day) => day.date);
 	expect(headings).toEqual(["2026-12-07", "2026-12-06"]);
+});
+
+it("excludes only saved IDs across reloads and keeps newer entries on the same day", () => {
+	const { runsSince } = load("tracks") as {
+		runsSince: (
+			runs: object,
+			cutoff: number,
+			removed: Set<string>,
+		) => { completed: { id: string }[]; total: number };
+	};
+	const source = {
+		completed: [
+			{ id: "old", startedAt: 1, endedAt: 3 },
+			{ id: "kept", startedAt: 3, endedAt: 10 },
+			{ id: "new", startedAt: 10, endedAt: 20 },
+		],
+	};
+	const result = runsSince(source, 2, new Set(["old"]));
+	expect(result.completed.map((r) => r.id)).toEqual(["kept", "new"]);
+	expect(result.total).toBe(17);
+	expect(source.completed).toHaveLength(3);
 });

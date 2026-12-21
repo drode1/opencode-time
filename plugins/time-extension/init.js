@@ -1,7 +1,7 @@
 const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
 const {
-	historyLines,
+	historyDays,
 	duration,
 	runsSince,
 	activeMs,
@@ -18,8 +18,9 @@ module.exports = plugin.defineWindow((ctx) => {
 	const cutoffs = ctx.GetService("Store").Value("cutoffs", {});
 	const sessionKey = (session) =>
 		JSON.stringify([session.serverId, session.id]);
-	const trackHeight = 19;
+
 	const histories = new Map();
+	const expanded = new Map();
 	function history(session) {
 		const key = sessionKey(session);
 		// A question and its answer can both arrive while the session stays busy.
@@ -33,6 +34,8 @@ module.exports = plugin.defineWindow((ctx) => {
 					(runs) => {
 						state.source = runs;
 						state.runs = undefined;
+						state.groupedRuns = undefined;
+						state.days = undefined;
 					},
 					() => {
 						state.error = true;
@@ -44,9 +47,14 @@ module.exports = plugin.defineWindow((ctx) => {
 					dialog.Refresh();
 				});
 		}
-		const cutoff = cutoffs.Get()[key] ?? 0;
+		const saved = cutoffs.Get()[key] ?? 0;
+		const cutoff = JSON.stringify(saved);
 		if (state.source && (!state.runs || cutoff !== state.cutoff)) {
-			state.runs = runsSince(state.source, cutoff);
+			state.runs = runsSince(
+				state.source,
+				saved.since ?? saved,
+				new Set(saved.removed || []),
+			);
 			state.cutoff = cutoff;
 		}
 		return state;
@@ -74,8 +82,12 @@ module.exports = plugin.defineWindow((ctx) => {
 				)
 					markers.push({
 						type: m.type,
+						id: m.type === "idle" ? m.id : undefined,
 						at: m.time.created,
-						text: m.type === "user" ? m.text : undefined,
+						text:
+							m.type === "user"
+								? m.text?.trimStart().slice(0, 101).split("\n", 1)[0]?.trim()
+								: undefined,
 						waits: questionWaits(m.content),
 					});
 			}
@@ -102,10 +114,11 @@ module.exports = plugin.defineWindow((ctx) => {
 			} else {
 				if (start !== undefined)
 					completed.push({
+						id: m.id || `${start}:${m.at}`,
 						startedAt: start,
 						endedAt: Math.max(start, m.at),
 						waits,
-						prompt,
+						prompt: prompt?.length > 100 ? `${prompt.slice(0, 99)}…` : prompt,
 						background: hasSynthetic && !hasUser,
 					});
 				start = undefined;
@@ -128,6 +141,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	const open = ({ sessionId }) => {
 		const session = sessions.Get(sessionId);
 		if (session) histories.delete(sessionKey(session));
+		expanded.clear();
 		dialogs.Open("history", { sessionId });
 	};
 	const pill = ctx.AddComposerPill({
@@ -142,7 +156,12 @@ module.exports = plugin.defineWindow((ctx) => {
 					? activeMs(runs.start, system.Now(), runs.waits)
 					: 0;
 			return {
-				label: runs ? `⏱ ${duration(runs.total + live, tr)}` : "⏱ —",
+				icon: "clock",
+				label: runs
+					? runs.total + live < 1000
+						? `0 ${tr("ч")}`
+						: duration(runs.total + live, tr)
+					: "—",
 				title: tr("title"),
 			};
 		},
@@ -158,71 +177,200 @@ module.exports = plugin.defineWindow((ctx) => {
 			if (session) open({ sessionId: session.id });
 		},
 	});
+	const ink = { color: "text-strong", weight: "regular", size: 14 };
+	function cross(view, label, action) {
+		return ui.iconButton({
+			icon: "close",
+			label,
+			help: label,
+			size: "small",
+			variant: "ghost-muted",
+			onPress: view.Handler(action),
+		});
+	}
+	async function remove(session, day, entry) {
+		const key = sessionKey(session);
+		const action = entry ? "deleteEntry" : day ? "deleteDay" : "clearAll";
+		const body = entry
+			? `${day.title} · ${entry.interval} · ${duration(entry.elapsed, tr)}`
+			: day
+				? `${day.title} · ${duration(day.total, tr)}`
+				: tr("clearBody");
+		if (
+			!(await dialogs.ConfirmAsync({
+				title: tr(action),
+				body,
+				destructive: true,
+				confirmLabel: tr("delete"),
+				cancelLabel: tr("cancel"),
+			}))
+		)
+			return;
+		const values = cutoffs.Get();
+		if (!day) {
+			cutoffs.Set({ ...values, [key]: system.Now() });
+			expanded.clear();
+		} else {
+			const current = values[key] ?? 0;
+			const removed = new Set(current.removed || []);
+			for (const item of entry ? [entry] : day.entries) removed.add(item.id);
+			cutoffs.Set({
+				...values,
+				[key]: { since: current.since ?? current, removed: [...removed] },
+			});
+		}
+		pill.Refresh();
+		dialog.Refresh();
+	}
+	function renderRows(view, session, state) {
+		if (state.groupedRuns !== state.runs || state.language !== tr("title")) {
+			state.days = historyDays(
+				state.runs.completed,
+				(at) => system.UtcOffset(at),
+				tr,
+			);
+			state.groupedRuns = state.runs;
+			state.language = tr("title");
+		}
+		const days = state.days;
+		const rows = [];
+		for (const [index, day] of days.entries()) {
+			const visible = expanded.get(day.date) ?? days.length === 1;
+			rows.push({ day, index, visible });
+			if (visible)
+				for (const [i, entry] of day.entries.entries())
+					rows.push({ day, index: i, entry });
+		}
+		return ui.virtualList({
+			w: "full",
+			h: Math.min(
+				360,
+				rows.reduce((sum, row) => sum + (row.entry ? 66 : 42), 0),
+			),
+			minH: 0,
+			shrink: true,
+			scrollY: true,
+			count: rows.length,
+			gap: 6,
+			estimatedRowHeight: 40,
+			version: ++revision,
+			rowKey: (i) => rows[i].entry?.id ?? rows[i].day.date,
+			renderRow: (i) => {
+				const { day, index, visible, entry } = rows[i];
+				const base = {
+					w: "full",
+					radius: 8,
+					align: "center",
+					gap: 8,
+					pl: 10,
+					pr: 4,
+					py: 6,
+					shrink: false,
+				};
+				if (entry)
+					return ui.row(
+						{ ...base, fill: index % 2 ? "surface-2" : "surface-1" },
+						[
+							ui.text(entry.interval, { ...ink, w: 112, wrap: true }),
+							ui.text(duration(entry.elapsed, tr), {
+								...ink,
+								w: 105,
+								wrap: true,
+							}),
+							ui.text(entry.title, {
+								...ink,
+								grow: 1,
+								shrink: true,
+								minW: 0,
+								wrap: true,
+							}),
+							cross(view, `${tr("deleteEntry")} ${entry.interval}`, () =>
+								remove(session, day, entry),
+							),
+						],
+					);
+				return ui.row(
+					{ ...base, fill: index % 2 ? "surface-2" : "surface-3" },
+					[
+						ui.row(
+							{
+								grow: 1,
+								shrink: true,
+								minW: 0,
+								align: "center",
+								gap: 8,
+								focusable: true,
+								role: "button",
+								label: day.title,
+								onPress: view.Handler(() => {
+									expanded.set(day.date, !visible);
+									dialog.Refresh();
+								}),
+							},
+							[
+								ui.icon(visible ? "chevron-down" : "chevron-right", {
+									size: 16,
+									color: "icon-strong",
+								}),
+								ui.text(day.title, { ...ink, grow: 1 }),
+								ui.text(duration(day.total, tr), ink),
+							],
+						),
+						cross(view, `${tr("deleteDay")} ${day.title}`, () =>
+							remove(session, day),
+						),
+					],
+				);
+			},
+		});
+	}
+	let revision = 0;
 	const dialog = ctx.AddDialog({
 		id: "history",
 		title: tr("title"),
-		size: "normal",
+		size: "tall",
 		render: (view, props) => {
 			const session = sessions.Get(props.data.sessionId);
 			const state = session && history(session);
-			let lines = [];
-			let message = tr("missing");
-			let loading = false;
-			if (state) {
-				if (state.error) message = tr("error");
-				else if (!state.runs) {
-					message = tr("loading");
-					loading = true;
-				} else {
-					lines = historyLines(
-						state.runs.completed,
-						(at) => system.UtcOffset(at),
-						tr,
-					);
-					message = tr("empty");
-				}
-			}
-			return ui.col({ w: "full" }, [
-				ui.dialogHeader({ title: tr("title") }),
-				ui.col(
-					{ scrollY: true, maxH: 360, shrink: true, minH: 0, px: 16, py: 8 },
-					loading
-						? [
-								ui.row({ gap: 8, align: "center" }, [
-									ui.loader({ w: 16, h: 16 }),
-									ui.text(message, { size: 14.52 }),
-								]),
-							]
-						: lines.length
-							? lines.map(({ heading, text }, i) =>
-									ui.text(text, {
-										w: "full",
-										mono: true,
-										wrap: true,
-										shrink: false,
-										size: heading ? 15.972 : 14.52,
-										role: heading ? "heading" : undefined,
-										weight: heading ? "semibold" : "regular",
-										lineHeight: heading ? 23 : trackHeight,
-										mt: heading && i > 0 ? trackHeight : 0,
-									}),
-								)
-							: [ui.text(message, { size: 14.52 })],
-				),
-				ui.row({ justify: "end", shrink: false, gap: 8, px: 16, py: 8 }, [
-					ui.button({
-						text: tr("clear"),
-						disabled: !session,
-						onPress: view.Handler(() => {
-							if (!session) return;
-							cutoffs.Set({
-								...cutoffs.Get(),
-								[sessionKey(session)]: system.Now(),
-							});
+			const loading = state && !state.error && !state.runs;
+			const available = state && !state.error && state.runs;
+			const message = !state
+				? "missing"
+				: state.error
+					? "error"
+					: loading
+						? "loading"
+						: "empty";
+			return ui.col(
+				{ w: "full", maxH: 460, shrink: true, minH: 0, px: 12, gap: 8, py: 12 },
+				[
+					ui.row({ align: "center", shrink: false, gap: 8, pl: 4, pr: 4 }, [
+						ui.icon("clock", { size: 17, color: "icon-strong" }),
+						ui.text(tr("title"), {
+							...ink,
+							size: 16,
+							role: "heading",
+							grow: 1,
 						}),
-					}),
-				]),
-			]);
+						cross(view, tr("close"), () => dialogs.Close()),
+					]),
+					available?.completed.length
+						? renderRows(view, session, state)
+						: ui.row({ align: "center", minH: 64, justify: "center", gap: 8 }, [
+								loading && ui.loader({ w: 16, h: 16 }),
+								ui.text(tr(message), ink),
+							]),
+					ui.row({ justify: "end", shrink: false, pr: 4 }, [
+						ui.button({
+							text: tr("clear"),
+							disabled:
+								!available ||
+								(!available.completed.length && available.start === undefined),
+							onPress: view.Handler(() => remove(session)),
+						}),
+					]),
+				],
+			);
 		},
 	});
 	let ticker;

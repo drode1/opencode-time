@@ -5,7 +5,6 @@
 	"error": "Could not load session time. Reopen to retry.",
 	"loading": "Loading…",
 	"empty": "No completed executions.",
-	"background": "Background runs",
 	"backgroundRun": "Background run",
 	"untitledRun": "Untitled run",
 	"clear": "Clear",
@@ -19,5 +18,12 @@
 	"Wed": "Wed",
 	"Thu": "Thu",
 	"Fri": "Fri",
-	"Sat": "Sat"
+	"Sat": "Sat",
+	"deleteEntry": "Delete entry?",
+	"deleteDay": "Delete entire day?",
+	"clearAll": "Clear session time?",
+	"clearBody": "Reset the timer and remove all entries from this session’s local log.",
+	"delete": "Delete",
+	"cancel": "Cancel",
+	"close": "Close"
 }
