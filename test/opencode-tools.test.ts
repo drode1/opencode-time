@@ -87,3 +87,17 @@ describe("OpenCode time tools", () => {
 		expect(text).toContain("id=second-prompt\nagentKind=main");
 	});
 });
+
+it("pages through older tracks without renumbering refs", async () => {
+	const first = await readTimeTool(client(), "time_list", "leaf", signal, {
+		limit: 2,
+	});
+	expect(first).toContain("offset=2");
+	expect(first).not.toContain("id=first-prompt");
+	const next = await readTimeTool(client(), "time_list", "leaf", signal, {
+		offset: 2,
+	});
+	expect(next).toContain("ref=3");
+	expect(next).toContain("id=first-prompt");
+	expect(next).not.toContain("offset=");
+});

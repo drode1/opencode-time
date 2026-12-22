@@ -17,6 +17,7 @@ export async function readTimeTool(
 	tool: TimeTool,
 	sessionID: string,
 	signal: AbortSignal,
+	page: { offset?: number; limit?: number } = {},
 ): Promise<string> {
 	let session = await client.session.get({ sessionID }, { signal });
 	const seen = new Set([session.id]);
@@ -81,16 +82,33 @@ export async function readTimeTool(
 	const open = history.open;
 	if (tool === "time_list" && open) intervals.push(toInterval(open));
 	const now = Date.now();
+	const { offset = 0, limit = 15 } = page;
+	if (
+		!Number.isSafeInteger(offset) ||
+		offset < 0 ||
+		!Number.isSafeInteger(limit) ||
+		limit < 1 ||
+		limit > 100
+	) {
+		throw new Error("Expected offset >= 0 and limit 1..100");
+	}
+	const end = Math.max(0, intervals.length - offset);
+	const begin = Math.max(0, end - limit);
 	const text =
 		tool === "time_list"
-			? formatTracksList(intervals, {
+			? formatTracksList(intervals.slice(begin, end), {
+					refOffset: offset,
 					openElapsedMs: () =>
 						open ? activeMs(open.start, now, open.waits) : 0,
 				})
 			: latest
 				? formatLastTrack(latest)
 				: "Нет треков";
+	const result =
+		tool === "time_list" && begin > 0
+			? `${text}\nOlder tracks: time_list(offset=${offset + limit})`
+			: text;
 	return client.message
-		? text
-		: `${text}\n\nПолная история недоступна на этом сервере. Показаны только треки из текущего контекста OpenCode.`;
+		? result
+		: `${result}\n\nПолная история недоступна на этом сервере. Показаны только треки из текущего контекста OpenCode.`;
 }
