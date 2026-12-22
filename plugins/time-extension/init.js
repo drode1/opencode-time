@@ -29,9 +29,10 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (!state || (state.version !== version && !state.loading)) {
 			state = { ...state, version, loading: true, error: false };
 			histories.set(key, state);
-			load(session)
+			load(session, state.markers)
 				.then(
-					(runs) => {
+					({ markers, runs }) => {
+						state.markers = markers;
 						state.source = runs;
 						state.runs = undefined;
 						state.groupedRuns = undefined;
@@ -59,10 +60,14 @@ module.exports = plugin.defineWindow((ctx) => {
 		}
 		return state;
 	}
-	async function load(session) {
+	// Messages older than a finished run no longer change, so a reload stops
+	// at the newest cached idle marker and keeps everything before it.
+	async function load(session, known = []) {
+		const anchors = new Map(known.flatMap((m, i) => (m.id ? [[m.id, i]] : [])));
+		let anchor;
 		const scope = { server: session.serverId, directory: session.directory };
 		const path = `/api/session/${server.EncodeUri(session.id)}/message?limit=100`;
-		const markers = [];
+		let markers = [];
 		let cursor;
 		const seen = new Set();
 		do {
@@ -75,6 +80,11 @@ module.exports = plugin.defineWindow((ctx) => {
 			if (!page.ok || !Array.isArray(page.json?.data))
 				throw Error("Session history unavailable");
 			for (const m of page.json.data) {
+				if (m.type === "idle") anchor = anchors.get(m.id);
+				if (anchor !== undefined) {
+					markers = markers.concat(known.slice(anchor));
+					break;
+				}
 				if (
 					["user", "assistant", "compaction", "synthetic", "idle"].includes(
 						m.type,
@@ -94,14 +104,14 @@ module.exports = plugin.defineWindow((ctx) => {
 			cursor = page.json.cursor?.next;
 			if (cursor && seen.has(cursor)) throw Error("Repeated history cursor");
 			seen.add(cursor);
-		} while (cursor);
+		} while (cursor && anchor === undefined);
 		const completed = [];
 		let start;
 		let waits = [];
 		let prompt;
 		let hasUser = false;
 		let hasSynthetic = false;
-		for (const m of markers.reverse()) {
+		for (const m of [...markers].reverse()) {
 			if (m.type === "synthetic") {
 				hasSynthetic = true;
 			} else if (m.type !== "idle") {
@@ -128,15 +138,11 @@ module.exports = plugin.defineWindow((ctx) => {
 				hasSynthetic = false;
 			}
 		}
-		return {
-			completed,
-			waits,
-			start,
-			total: completed.reduce(
-				(sum, r) => sum + activeMs(r.startedAt, r.endedAt, r.waits),
-				0,
-			),
-		};
+		const total = completed.reduce(
+			(sum, r) => sum + activeMs(r.startedAt, r.endedAt, r.waits),
+			0,
+		);
+		return { markers, runs: { completed, waits, start, total } };
 	}
 	const open = ({ sessionId }) => {
 		const session = sessions.Get(sessionId);

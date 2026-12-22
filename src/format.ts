@@ -196,6 +196,7 @@ function byStartedDesc(a: Interval, b: Interval): number {
 export function formatTracksList(
 	intervals: readonly Interval[],
 	options?: {
+		refOffset?: number;
 		clockMono?: number;
 		openElapsedMs?: (interval: Interval) => number;
 		timeZone?: string;
@@ -252,7 +253,7 @@ export function formatTracksList(
 
 	const lines: string[] = [];
 	const visited = new Set<string>();
-	let mainIndex = 0;
+	let mainIndex = options?.refOffset ?? 0;
 
 	const append = (interval: Interval, ref: string, depth: number) => {
 		if (visited.has(interval.id)) return;

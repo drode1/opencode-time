@@ -22,7 +22,7 @@ Add an exact tag to `opencode.json`:
 }
 ```
 
-The timer shows active time for the session. Expand a day to see individual runs. After confirmation, × removes a run or day and Clear resets the local session log. Messages and server-side history stay intact. Click it or run `/time` to open the history. The agent gets the `time_list` and `time_last` tools, which read the root session history through the local OpenCode service.
+The timer shows active time for the session. Expand a day to see individual runs. After confirmation, × removes a run or day and Clear resets the local session log. Messages and server-side history stay intact. Click it or run `/time` to open the history. The agent gets the `time_list` and `time_last` tools, which read the root session history through the local OpenCode service. `time_list` returns 15 newest tracks by default. Use `offset` and `limit` (1–100) for older tracks; refs keep their positions in the full snapshot.
 
 ## Rune Desktop
 

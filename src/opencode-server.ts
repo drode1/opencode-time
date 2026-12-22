@@ -24,15 +24,21 @@ export default Plugin.define({
 					name,
 					description:
 						name === "time_list"
-							? "Read open and completed time tracks from the root OpenCode session newest first. Includes stable ids, status, refs and measured durationMs at snapshot time."
+							? "Read open and completed time tracks from the root OpenCode session newest first (15 by default, use offset for older tracks). Includes stable ids, status, refs and measured durationMs at snapshot time."
 							: "Read the latest completed time track from the root OpenCode session, including its durationMs.",
 					input: {
 						type: "object",
-						properties: {},
+						properties:
+							name === "time_list"
+								? {
+										offset: { type: "integer", minimum: 0 },
+										limit: { type: "integer", minimum: 1, maximum: 100 },
+									}
+								: {},
 						additionalProperties: false,
 					},
 					options: { codemode: false },
-					async execute(_input, { sessionID, signal }) {
+					async execute(input, { sessionID, signal }) {
 						return {
 							content: await readTimeTool(
 								{
@@ -42,6 +48,7 @@ export default Plugin.define({
 								name,
 								sessionID,
 								signal,
+								input as { offset?: number; limit?: number },
 							),
 						};
 					},
