@@ -1,6 +1,6 @@
 import type { OpenCodeClient, SessionMessageInfo } from "@opencode/client";
 import { questionWaits } from "../plugins/time-extension/tracks.js";
-import type { SessionCache } from "./opencode-cache.js";
+import { digest, type SessionCache } from "./opencode-cache.js";
 import type { ExecutionHistory } from "./opencode-history.js";
 
 export type Segment = [start: number, end: number];
@@ -137,7 +137,7 @@ function stepSegments(
 	}
 	return segments;
 }
-interface CachedSession {
+interface CachedHistory {
 	// session info that moves with every new turn or revert
 	stamp: string;
 	// revert marker and subagent ids, which older turns were computed against
@@ -148,6 +148,11 @@ interface CachedSession {
 	segments: Segment[];
 }
 
+interface CachedNode {
+	stamp: string;
+	children: string[];
+	history?: CachedHistory;
+}
 async function loadSessionSegments(
 	client: OpenCodeClient["message"],
 	sessionID: string,
@@ -155,7 +160,7 @@ async function loadSessionSegments(
 	loaded: ReadonlySet<string>,
 	now: number,
 	signal: AbortSignal,
-	previous: CachedSession | undefined,
+	previous: CachedHistory | undefined,
 ) {
 	const open: Segment[][] = [];
 	const settled: Segment[][] = [];
@@ -201,11 +206,29 @@ async function loadSessionSegments(
 	};
 }
 
+type Sessions = Pick<OpenCodeClient["session"], "list" | "active">;
+type Child = Awaited<ReturnType<Sessions["list"]>>["data"][number];
+
+async function listChildren(
+	client: Sessions,
+	parentID: string,
+	signal: AbortSignal,
+): Promise<Child[]> {
+	const children: Child[] = [];
+	let cursor: string | undefined;
+	do {
+		const page = await client.list(
+			{ parentID, cursor, limit: 100 },
+			{ signal },
+		);
+		children.push(...page.data);
+		cursor = page.data.length ? (page.cursor.next ?? undefined) : undefined;
+	} while (cursor);
+	return children;
+}
+
 export async function loadSubagentSegments(
-	client: {
-		session: Pick<OpenCodeClient["session"], "list" | "active">;
-		message: OpenCodeClient["message"];
-	},
+	client: { session: Sessions; message: OpenCodeClient["message"] },
 	rootID: string,
 	since: number,
 	now: number,
@@ -214,64 +237,74 @@ export async function loadSubagentSegments(
 ): Promise<Segment[]> {
 	const active = await client.session.active({ signal });
 	const seen = new Set([rootID]);
-	const parents = [rootID];
-	const children = new Map<string, string[]>();
-	const changed: Awaited<
-		ReturnType<typeof client.session.list>
-	>["data"][number][] = [];
-	for (const parentID of parents) {
-		let cursor: string | undefined;
-		do {
-			const page = await client.session.list(
-				{ parentID, cursor, limit: 100 },
-				{ signal },
-			);
-			for (const child of page.data) {
-				if (seen.has(child.id)) continue;
-				seen.add(child.id);
-				parents.push(child.id);
-				children.set(parentID, [...(children.get(parentID) ?? []), child.id]);
-				if (child.time.updated >= since) changed.push(child);
-			}
-			cursor = page.data.length ? (page.cursor.next ?? undefined) : undefined;
-		} while (cursor);
-	}
-	const sessions: Segment[][] = [];
-	for (const child of changed) {
-		const running = child.id in active;
-		const basis = JSON.stringify([
-			child.revert,
-			[...(children.get(child.id) ?? [])].sort(),
-		]);
+	const queue: Child[] = [];
+	const visit = async (parentID: string) => {
+		const ids: string[] = [];
+		for (const child of await listChildren(client.session, parentID, signal)) {
+			if (seen.has(child.id)) continue;
+			seen.add(child.id);
+			queue.push(child);
+			ids.push(child.id);
+		}
+		return ids.sort();
+	};
+	await visit(rootID);
+	const nodes: {
+		child: Child;
+		stamp: string;
+		cached: CachedNode | undefined;
+		children: string[];
+	}[] = [];
+	for (const child of queue) {
 		const stamp = JSON.stringify([
 			child.time.updated,
 			child.time.idle,
 			child.time.busy,
 		]);
-		let previous = await cache.read<CachedSession>(child.id);
-		if (previous?.basis !== basis) previous = undefined;
-		if (previous && !running && previous.closed && previous.stamp === stamp) {
-			sessions.push(previous.segments);
-			continue;
-		}
-		const history = await loadSessionSegments(
-			client.message,
-			child.id,
-			running,
-			seen,
-			now,
-			signal,
-			previous,
-		);
-		sessions.push(history.all);
-		await cache.write(child.id, {
+		const cached = cache.read<CachedNode>(child.id);
+		// Spawning a subagent moves its parent, so an idle session that has not
+		// moved and had no subagents still has none.
+		const leaf =
+			cached?.stamp === stamp &&
+			cached.children.length === 0 &&
+			!(child.id in active);
+		nodes.push({
+			child,
 			stamp,
-			basis,
-			anchor: history.anchor,
-			closed: history.closed,
-			segments: history.settled,
-		} satisfies CachedSession);
+			cached,
+			children: leaf ? [] : await visit(child.id),
+		});
 	}
-	await cache.prune(seen);
+	const sessions: Segment[][] = [];
+	for (const { child, stamp, cached, children } of nodes) {
+		const running = child.id in active;
+		const basis = digest([child.revert, children]);
+		let history = cached?.history?.basis === basis ? cached.history : undefined;
+		if (child.time.updated >= since) {
+			if (history && !running && history.closed && history.stamp === stamp)
+				sessions.push(history.segments);
+			else {
+				const loaded = await loadSessionSegments(
+					client.message,
+					child.id,
+					running,
+					seen,
+					now,
+					signal,
+					history,
+				);
+				sessions.push(loaded.all);
+				history = {
+					stamp,
+					basis,
+					anchor: loaded.anchor,
+					closed: loaded.closed,
+					segments: loaded.settled,
+				};
+			}
+		}
+		cache.write(child.id, { stamp, children, history } satisfies CachedNode);
+	}
+	cache.prune(seen);
 	return sessions.flat();
 }

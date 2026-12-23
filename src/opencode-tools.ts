@@ -1,11 +1,7 @@
 import type { OpenCodeClient } from "@opencode/client";
 import type { Plugin } from "@opencode/plugin";
 import { formatLastTrack, formatTracksList } from "./format.js";
-import {
-	type CacheStore,
-	openCache,
-	type SessionCache,
-} from "./opencode-cache.js";
+import { digest, openCache, type SessionCache } from "./opencode-cache.js";
 import { ExecutionHistory, loadExecutionHistory } from "./opencode-history.js";
 import {
 	activeSegments,
@@ -22,14 +18,46 @@ type TimeTool = "time_list" | "time_last";
 
 type Session = Awaited<ReturnType<SessionReader["get"]>>;
 
+type Run = NonNullable<ExecutionHistory["open"]>;
+
+// Prompt text is never cached on disk. A restored run fetches it again and
+// keeps the title line for the life of the process.
+const titles = new Map<string, string>();
+
+async function loadPrompt(
+	sessions: Pick<OpenCodeClient["session"], "message"> | undefined,
+	sessionID: string,
+	run: Run,
+	signal: AbortSignal,
+): Promise<string | undefined> {
+	const id = run.promptID;
+	if (run.prompt !== undefined || !id || !sessions) return run.prompt;
+	const known = titles.get(id);
+	if (known !== undefined) return known;
+	try {
+		const message = await sessions.message.get(
+			{ sessionID, messageID: id },
+			{ signal },
+		);
+		if (message.type !== "user") return undefined;
+		const line = message.text.trimStart().split("\n", 1)[0] ?? "";
+		if (titles.size >= 5000) titles.clear();
+		titles.set(id, line.slice(0, 200));
+		return titles.get(id);
+	} catch {
+		signal.throwIfAborted();
+		return undefined;
+	}
+}
+
 async function loadRootHistory(
 	message: OpenCodeClient["message"],
 	session: Session,
 	cache: SessionCache,
 	signal: AbortSignal,
 ): Promise<ExecutionHistory> {
-	const revert = JSON.stringify(session.revert ?? null);
-	const cached = await cache.read<{
+	const revert = digest(session.revert);
+	const cached = cache.read<{
 		revert: string;
 		lastIdleId: string;
 		completed: ExecutionHistory["completed"];
@@ -46,14 +74,10 @@ async function loadRootHistory(
 		previous,
 	);
 	if (history.lastIdleId && history.lastIdleId !== previous.lastIdleId)
-		await cache.write(session.id, {
+		cache.write(session.id, {
 			revert,
 			lastIdleId: history.lastIdleId,
-			// only the first line is ever shown as a title
-			completed: history.completed.map((run) => ({
-				...run,
-				prompt: run.prompt?.trimStart().split("\n", 1)[0]?.slice(0, 200),
-			})),
+			completed: history.completed.map(({ prompt, ...run }) => run),
 		});
 	return history;
 }
@@ -61,8 +85,8 @@ export async function readTimeTool(
 	client: {
 		session: Pick<SessionReader, "get" | "context">;
 		message?: OpenCodeClient["message"];
-		sessions?: Pick<OpenCodeClient["session"], "list" | "active">;
-		storage?: CacheStore;
+		sessions?: Pick<OpenCodeClient["session"], "list" | "active" | "message">;
+		cacheFile?: string;
 	},
 	tool: TimeTool,
 	sessionID: string,
@@ -81,7 +105,22 @@ export async function readTimeTool(
 		seen.add(session.id);
 	}
 
-	const cache = openCache(client.storage, session.id);
+	const cache = await openCache(client.cacheFile, session.id);
+	try {
+		return await report(client, tool, session, cache, signal, page);
+	} finally {
+		cache.close();
+	}
+}
+
+async function report(
+	client: Parameters<typeof readTimeTool>[0],
+	tool: TimeTool,
+	session: Session,
+	cache: SessionCache,
+	signal: AbortSignal,
+	page: { offset?: number; limit?: number },
+): Promise<string> {
 	const history = client.message
 		? await loadRootHistory(client.message, session, cache, signal)
 		: new ExecutionHistory();
@@ -103,6 +142,7 @@ export async function readTimeTool(
 	}
 	const toInterval = (
 		run: NonNullable<typeof history.open> & { end?: number },
+		prompt: string | undefined,
 	): Interval => ({
 		id: run.id ?? `${session.id}:${run.start}`,
 		sessionId: session.id,
@@ -112,7 +152,7 @@ export async function readTimeTool(
 		parentIntervalId: null,
 		parentAgentId: null,
 		title:
-			titleFromPrompt(run.prompt ?? "") ??
+			titleFromPrompt(prompt ?? "") ??
 			titleFromSessionName(session.title ?? "", session.id),
 		generation: 0,
 		startedAt: new Date(run.start).toISOString(),
@@ -151,6 +191,11 @@ export async function readTimeTool(
 					cache,
 				)
 			: [];
+	const prompts = await Promise.all(
+		runs
+			.slice(begin, end)
+			.map((run) => loadPrompt(client.sessions, session.id, run, signal)),
+	);
 	// Subagent time belongs to the root run it falls after, up to the next one.
 	let openMs = 0;
 	const intervals = runs.slice(begin, end).map((run, index): Interval => {
@@ -160,7 +205,7 @@ export async function readTimeTool(
 			...activeSegments(run.start, run.end ?? now, run.waits),
 			...delegated,
 		]);
-		const interval = toInterval(run);
+		const interval = toInterval(run, prompts[index]);
 		if (run.end === undefined) {
 			openMs = ms;
 			return interval;
