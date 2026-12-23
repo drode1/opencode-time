@@ -1,5 +1,5 @@
 {
-	"title": "Session time",
+	"title": "Time",
 	"open": "Show session time",
 	"missing": "Session unavailable.",
 	"error": "Could not load session time. Reopen to retry.",

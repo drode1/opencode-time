@@ -178,7 +178,7 @@ it("loads completed server executions in order and groups them by date with conf
 		await target?.onPress?.();
 	};
 	expect(texts()).toEqual([
-		"Время сессии",
+		"Time",
 		"2026-12-06 (Вс)",
 		"1 м 10 с",
 		"2026-12-05 (Сб)",
@@ -194,9 +194,9 @@ it("loads completed server executions in order and groups them by date with conf
 	catalog = JSON.parse(
 		readFileSync("plugins/time-extension/locales/en.json", "utf8"),
 	);
-	expect(texts()).toContain("Session time");
+	expect(texts()).toContain("Time");
 	expect(nodes()).toContainEqual(
-		expect.objectContaining({ text: "Session time", weight: "semibold" }),
+		expect.objectContaining({ text: "Time", weight: "semibold" }),
 	);
 	for (const prefix of ["Delete entry", "Delete entire day"]) {
 		expect(nodes().find((n) => n.label?.startsWith(prefix))).toMatchObject({

@@ -1,4 +1,6 @@
-# OpenCode Time
+# Time
+
+Time tracking for sessions
 
 <p align="center">
   <a href="README.md">English</a> |
@@ -48,4 +50,4 @@ MIT, см. [LICENSE](LICENSE).
 ## Скриншоты
 
 <img src="docs/screenshots/timer.png" width="106" alt="Таймер сессии: 7 мин 55 с">
-<img src="docs/screenshots/session-time.png" width="504" alt="Session time: время начала и окончания, длительность и запрос для каждого хода">
+<img src="docs/screenshots/session-time.png" width="504" alt="Time: время начала и окончания, длительность и запрос для каждого хода">

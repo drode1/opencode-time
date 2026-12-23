@@ -1,6 +1,7 @@
 {
 	"name": "@eremezov/opencode-time",
 	"version": "0.10.17",
+	"description": "Time tracking for sessions",
 	"private": true,
 	"type": "module",
 	"exports": {
