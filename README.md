@@ -50,4 +50,4 @@ MIT, see [LICENSE](LICENSE).
 ## Screenshots
 
 <img src="docs/screenshots/timer.png" width="106" alt="Session timer at 7 minutes and 55 seconds">
-<img src="docs/screenshots/session-time.png" width="504" alt="Time with start, end, duration and prompt for each turn">
+<img src="docs/screenshots/session-time.png" width="464" alt="Time with start, end, duration and prompt for each turn">
