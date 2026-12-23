@@ -124,7 +124,10 @@ export async function readTimeTool(
 			openMs = ms;
 			return interval;
 		}
-		const last = Math.max(run.end, ...delegated.map(([, stop]) => stop));
+		const last = delegated.reduce(
+			(latest, [, stop]) => Math.max(latest, stop),
+			run.end,
+		);
 		return {
 			...interval,
 			endedAt: new Date(last).toISOString(),

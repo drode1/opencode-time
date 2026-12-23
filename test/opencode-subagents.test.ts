@@ -10,6 +10,7 @@ const run = (id: string, start: number, end?: number) =>
 			id: `${id}-step`,
 			type: "assistant",
 			time: { created: start, completed: end },
+			finish: end === undefined ? undefined : "stop",
 			content: [],
 		},
 		...(end === undefined
@@ -168,6 +169,140 @@ describe("subagent time", () => {
 			);
 		} finally {
 			delete messages.busy;
+			children.review = ["nested"];
+		}
+	});
+	// The root run is 20-21s and the late child 20-23s, so anything that the
+	// "probe" subagent adds after 23s shows up on top of 3000 ms.
+	async function probe(
+		time: { streamed?: number; completed: number },
+		content: unknown[] = [],
+		api = client(),
+	) {
+		messages.probe = [
+			{
+				id: "probe-step",
+				type: "assistant",
+				time: { created: 23_000, ...time },
+				finish: "stop",
+				content,
+			},
+		] as unknown as SessionMessageInfo[];
+		children.review = ["nested", "probe"];
+		try {
+			return (await read("time_list", { limit: 1 }, api)).match(
+				/durationMs=\d+/,
+			)?.[0];
+		} finally {
+			delete messages.probe;
+			children.review = ["nested"];
+		}
+	}
+	const call = (name: string, state: object, ran = 24_000, stop = 29_000) => ({
+		type: "tool",
+		name,
+		state,
+		time: { created: ran, ran, completed: stop },
+	});
+
+	it("ends generation with the stream, or where the tools start", async () => {
+		const done = { status: "completed" };
+		expect(await probe({ streamed: 25_000, completed: 29_000 })).toBe(
+			"durationMs=5000",
+		);
+		expect(
+			await probe({ completed: 29_000 }, [call("bash", done, 24_000, 26_000)]),
+		).toBe("durationMs=6000");
+		expect(await probe({ completed: 29_000 })).toBe("durationMs=9000");
+	});
+
+	it("does not return an aborted call through a successful step", async () => {
+		const aborted = { status: "error", error: { type: "aborted" } };
+		for (const streamed of [24_000, undefined])
+			expect(
+				await probe({ streamed, completed: 29_000 }, [call("bash", aborted)]),
+			).toBe("durationMs=4000");
+	});
+
+	it("does not count the wait for a loaded foreground subagent", async () => {
+		const wait = (sessionID: string, status: string) =>
+			call("subagent", {
+				status: "completed",
+				metadata: { sessionID, status },
+			});
+		const step = { streamed: 28_000, completed: 29_000 };
+		// generation 23-24s stays, the wait is cut even out of the stream
+		expect(await probe(step, [wait("late", "completed")])).toBe(
+			"durationMs=4000",
+		);
+		expect(await probe(step, [wait("unknown", "completed")])).toBe(
+			"durationMs=9000",
+		);
+		expect(await probe(step, [wait("late", "running")])).toBe(
+			"durationMs=9000",
+		);
+	});
+
+	it("reads histories too large to spread into one call", async () => {
+		const api = client();
+		const list = api.message.list;
+		const steps = Array.from({ length: 200_000 }, (_, i) => ({
+			id: `step-${i}`,
+			type: "assistant",
+			time: { created: 23_000, completed: 24_000 },
+			finish: "stop",
+			content: [],
+		}));
+		api.message.list = (async (input: Parameters<typeof list>[0]) =>
+			input.sessionID === "probe"
+				? { data: steps, cursor: {} }
+				: list(input)) as typeof list;
+		expect(await probe({ completed: 24_000 }, [], api)).toBe("durationMs=4000");
+	});
+	it("skips the downtime of a step abandoned before a restart", async () => {
+		const stale = (rest: object, content: unknown[] = []) => [
+			{
+				id: "resumed",
+				type: "assistant",
+				time: { created: 620_000, streamed: 629_000, completed: 630_000 },
+				finish: "stop",
+				content: [],
+			},
+			{
+				id: "stale",
+				type: "assistant",
+				time: { created: 23_000, completed: 620_000 },
+				content,
+				...rest,
+			},
+		];
+		const hung = {
+			type: "tool",
+			name: "bash",
+			state: {
+				status: "error",
+				error: { type: "aborted", message: "interrupted" },
+			},
+			time: { created: 24_000, ran: 24_000, completed: 620_000 },
+		};
+		children.review = ["nested", "restarted"];
+		const clock = vi.spyOn(Date, "now").mockReturnValue(700_000);
+		try {
+			for (const messagesOfStep of [
+				// closed by the next step: no stream, finish or error
+				stale({}),
+				stale({}, [hung]),
+				stale({ error: { type: "unknown", message: "Step interrupted" } }),
+			]) {
+				messages.restarted = messagesOfStep.reverse() as never;
+				// 23s of root and late work plus the 9s of the resumed step
+				expect(
+					await readTimeTool(client(), "time_last", "root", signal),
+				).toContain("durationMs=12000");
+			}
+		} finally {
+			clock.mockRestore();
+			delete messages.restarted;
 			children.review = ["nested"];
 		}
 	});
