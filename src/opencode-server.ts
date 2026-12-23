@@ -1,6 +1,11 @@
 import { OpenCode } from "@opencode/client";
 import { Service } from "@opencode/client/service";
 import { Plugin } from "@opencode/plugin";
+import {
+	defaultCacheFile,
+	dropStorageCache,
+	forgetDeleted,
+} from "./opencode-cache.js";
 import { readTimeTool } from "./opencode-tools.js";
 
 async function localApi(signal: AbortSignal) {
@@ -18,6 +23,10 @@ async function localApi(signal: AbortSignal) {
 export default Plugin.define({
 	id: "time",
 	async setup(ctx) {
+		const cacheFile = defaultCacheFile();
+		const stop = new AbortController();
+		void forgetDeleted(ctx.event, cacheFile, stop.signal);
+		void dropStorageCache(ctx.storage);
 		await ctx.tool.transform((editor) => {
 			for (const name of ["time_list", "time_last"] as const) {
 				editor.add({
@@ -46,7 +55,7 @@ export default Plugin.define({
 									session: ctx.session,
 									message: api?.message,
 									sessions: api?.session,
-									storage: ctx.storage,
+									cacheFile,
 								},
 								name,
 								sessionID,
@@ -58,5 +67,6 @@ export default Plugin.define({
 				});
 			}
 		});
+		return () => stop.abort();
 	},
 });

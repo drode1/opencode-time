@@ -1,6 +1,20 @@
+import {
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { OpenCodeClient, SessionMessageInfo } from "@opencode/client";
 import { describe, expect, it, vi } from "vitest";
-import type { CacheStore } from "../src/opencode-cache.js";
+import {
+	dropStorageCache,
+	forgetDeleted,
+	openCache,
+} from "../src/opencode-cache.js";
 import { readTimeTool } from "../src/opencode-tools.js";
 
 const signal = new AbortController().signal;
@@ -8,7 +22,7 @@ const signal = new AbortController().signal;
 // A turn of `seconds` with one confirmed step.
 const turn = (id: string, at: number, seconds: number) =>
 	[
-		{ id, type: "user", time: { created: at * 1000 }, text: id },
+		{ id, type: "user", time: { created: at * 1000 }, text: `secret ${id}` },
 		{
 			id: `${id}-step`,
 			type: "assistant",
@@ -24,40 +38,28 @@ const turn = (id: string, at: number, seconds: number) =>
 		},
 	] as unknown as SessionMessageInfo[];
 
+interface FakeSession {
+	parent: string;
+	updated: number;
+	idle?: number;
+	revert?: object;
+}
+
 function world() {
 	const messages: Record<string, SessionMessageInfo[]> = {
 		root: [...turn("r1", 0, 1), ...turn("r2", 100, 1)],
 		a: [...turn("a1", 1, 10), ...turn("a2", 101, 10)],
 		b: turn("b1", 20, 5),
 	};
-	const sessions: Record<
-		string,
-		{ updated: number; idle?: number; revert?: object }
-	> = {
-		a: { updated: 111_000, idle: 111_000 },
-		b: { updated: 25_000, idle: 25_000 },
+	const sessions: Record<string, FakeSession> = {
+		a: { parent: "root", updated: 111_000, idle: 111_000 },
+		b: { parent: "root", updated: 25_000, idle: 25_000 },
 	};
-	const stored = new Map<string, string>();
 	const reads: string[] = [];
+	const lists: string[] = [];
+	const gets: string[] = [];
 	const running: string[] = [];
-	// values cross the storage as JSON, so each read is what a restart would see
-	const storage: CacheStore = {
-		get: async (key) => {
-			const value = stored.get(key);
-			return value === undefined ? undefined : JSON.parse(value);
-		},
-		set: async (key, value) => {
-			stored.set(key, JSON.stringify(value));
-		},
-		remove: async (key) => {
-			stored.delete(key);
-		},
-		scan: async ({ prefix }) => ({
-			entries: [...stored.keys()]
-				.filter((key) => key.startsWith(prefix))
-				.map((key) => ({ key, value: null })),
-		}),
-	};
+	const cacheFile = join(mkdtempSync(join(tmpdir(), "time-")), "d", "cache.db");
 	const api = {
 		session: {
 			get: async () => ({ id: "root", title: "root" }),
@@ -65,19 +67,25 @@ function world() {
 		sessions: {
 			active: async () =>
 				Object.fromEntries(running.map((id) => [id, { type: "running" }])),
-			list: async ({ parentID }: { parentID: string }) => ({
-				data:
-					parentID === "root"
-						? Object.entries(sessions).map(
-								([id, { revert, updated, idle }]) => ({
-									id,
-									revert,
-									time: { updated, idle },
-								}),
-							)
-						: [],
-				cursor: {},
-			}),
+			list: async ({ parentID }: { parentID: string }) => {
+				lists.push(parentID);
+				return {
+					data: Object.entries(sessions)
+						.filter(([, info]) => info.parent === parentID)
+						.map(([id, { revert, updated, idle }]) => ({
+							id,
+							revert,
+							time: { updated, idle },
+						})),
+					cursor: {},
+				};
+			},
+			message: {
+				get: async ({ messageID }: { messageID: string }) => {
+					gets.push(messageID);
+					return messages.root?.find(({ id }) => id === messageID);
+				},
+			},
 		} as unknown as OpenCodeClient["session"],
 		// two messages a page, so that a tail read is visible in the call count
 		message: {
@@ -99,12 +107,14 @@ function world() {
 			},
 		} as unknown as OpenCodeClient["message"],
 	};
-	async function read(cached = true) {
+	async function read(cached = true, tool = readTimeTool) {
 		const clock = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
 		reads.length = 0;
+		lists.length = 0;
+		gets.length = 0;
 		try {
-			return await readTimeTool(
-				cached ? { ...api, storage } : api,
+			return await tool(
+				cached ? { ...api, cacheFile } : api,
 				"time_list",
 				"root",
 				signal,
@@ -118,23 +128,66 @@ function world() {
 	async function parity() {
 		const warm = await read();
 		const calls = { root: count("root"), a: count("a"), b: count("b") };
+		const listed = lists.slice().sort();
 		expect(warm).toBe(await read(false));
-		return calls;
+		return { ...calls, listed };
 	}
-	return { messages, sessions, stored, running, storage, api, read, parity };
+	const rows = () => {
+		const db = new DatabaseSync(cacheFile);
+		try {
+			return db
+				.prepare("SELECT session FROM node ORDER BY session")
+				.all()
+				.map((row) => row.session);
+		} finally {
+			db.close();
+		}
+	};
+	const sql = (query: string) => {
+		const db = new DatabaseSync(cacheFile);
+		db.exec(query);
+		db.close();
+	};
+	const cold = { root: 3, a: 3, b: 2, listed: ["a", "b", "root"] };
+	return {
+		messages,
+		sessions,
+		running,
+		cacheFile,
+		gets,
+		read,
+		parity,
+		rows,
+		sql,
+		cold,
+	};
 }
 
 describe("history cache", () => {
 	it("reads only the tail when warm and nothing for unchanged subagents", async () => {
 		const w = world();
-		expect(await w.parity()).toEqual({ root: 3, a: 3, b: 2 });
-		expect(await w.parity()).toEqual({ root: 1, a: 0, b: 0 });
+		expect(await w.parity()).toEqual(w.cold);
+		const warm = { root: 1, a: 0, b: 0, listed: ["root"] };
+		expect(await w.parity()).toEqual(warm);
 		w.messages.a?.push(...turn("a3", 200, 7));
-		w.sessions.a = { updated: 207_000, idle: 207_000 };
+		w.sessions.a = { parent: "root", updated: 207_000, idle: 207_000 };
 		// the new turn and the previous idle fit into two pages
-		expect(await w.parity()).toEqual({ root: 1, a: 2, b: 0 });
+		expect(await w.parity()).toEqual({ ...warm, a: 2, listed: ["a", "root"] });
 		w.messages.root?.push(...turn("r3", 300, 2));
-		expect(await w.parity()).toEqual({ root: 2, a: 0, b: 0 });
+		expect(await w.parity()).toEqual({ ...warm, root: 2 });
+	});
+
+	it("finds subagents spawned deeper and keeps listing their parents", async () => {
+		const w = world();
+		await w.read();
+		w.messages.c = turn("c1", 120, 30);
+		w.sessions.c = { parent: "b", updated: 150_000, idle: 150_000 };
+		w.sessions.b = { parent: "root", updated: 150_000, idle: 25_000 };
+		expect((await w.parity()).listed).toEqual(["b", "c", "root"]);
+		expect((await w.parity()).listed).toEqual(["b", "root"]);
+		delete w.sessions.c;
+		await w.parity();
+		expect(w.rows()).toEqual(["a", "b", "root"]);
 	});
 
 	it("rereads unfinished and running turns", async () => {
@@ -150,7 +203,7 @@ describe("history cache", () => {
 			content: [],
 		} as unknown as SessionMessageInfo);
 		expect((await w.parity()).a).toBeGreaterThan(0);
-		expect((await w.parity()).a).toBeGreaterThan(0);
+		expect((await w.parity()).listed).toContain("a");
 	});
 
 	it("keeps the earlier turns through a compaction", async () => {
@@ -161,47 +214,115 @@ describe("history cache", () => {
 			type: "compaction",
 			time: { created: 300_000 },
 		} as unknown as SessionMessageInfo);
-		w.sessions.a = { updated: 300_000, idle: 111_000 };
+		w.sessions.a = { parent: "root", updated: 300_000, idle: 111_000 };
 		expect((await w.parity()).a).toBe(1);
 	});
 
 	it("drops what a revert or a deletion removed", async () => {
 		const w = world();
 		await w.read();
+		const reverted = { parent: "root", revert: { messageID: "x" } };
 		w.messages.a = turn("a1", 1, 10);
-		w.sessions.a = { updated: 400_000, idle: 11_000, revert: { id: "x" } };
+		w.sessions.a = { ...reverted, updated: 400_000, idle: 11_000 };
 		w.messages.root = turn("r1", 0, 1);
 		await w.parity();
 		// rewritten without a revert marker: the cached idle is simply gone
 		w.messages.a = turn("a9", 2, 3);
-		w.sessions.a = { updated: 500_000, idle: 5_000, revert: { id: "x" } };
+		w.sessions.a = { ...reverted, updated: 500_000, idle: 5_000 };
 		await w.parity();
 		delete w.sessions.b;
 		await w.parity();
-		expect([...w.stored.keys()].sort()).toEqual([
-			"history/root/a",
-			"history/root/root",
-		]);
+		expect(w.rows()).toEqual(["a", "root"]);
 	});
 
-	it("ignores entries of another version and storage failures", async () => {
+	it("forgets deleted sessions reported by the server and expired ones", async () => {
 		const w = world();
 		await w.read();
-		for (const [key, value] of w.stored)
-			w.stored.set(
-				key,
-				JSON.stringify({ ...JSON.parse(value), version: "0.0.0" }),
-			);
-		expect(await w.parity()).toEqual({ root: 3, a: 3, b: 2 });
-		const fail = async () => {
-			throw new Error("storage unavailable");
-		};
-		Object.assign(w.storage, {
-			get: fail,
-			set: fail,
-			remove: fail,
-			scan: fail,
-		});
-		expect(await w.parity()).toEqual({ root: 3, a: 3, b: 2 });
+		await forgetDeleted(
+			{
+				subscribe: async function* () {
+					yield { type: "session.deleted", data: { sessionID: "a" } };
+				},
+			} as unknown as Parameters<typeof forgetDeleted>[0],
+			w.cacheFile,
+			signal,
+		);
+		expect(w.rows()).toEqual(["b", "root"]);
+		w.sql("UPDATE node SET used = 0");
+		(await openCache(w.cacheFile, "other")).close();
+		expect(w.rows()).toEqual([]);
+	});
+
+	it("keeps no message text and only owner access", async () => {
+		const w = world();
+		await w.read();
+		const db = new DatabaseSync(w.cacheFile);
+		db.prepare("SELECT count(*) FROM node").get();
+		const dir = join(w.cacheFile, "..");
+		for (const name of readdirSync(dir)) {
+			expect(statSync(join(dir, name)).mode & 0o777).toBe(0o600);
+			expect(readFileSync(join(dir, name)).includes("secret")).toBe(false);
+		}
+		expect(statSync(dir).mode & 0o777).toBe(0o700);
+		db.close();
+	});
+
+	it("restores titles after a restart and matches the uncached list", async () => {
+		const w = world();
+		const first = await w.read();
+		expect(first).toContain("secret r2");
+		vi.resetModules();
+		const restarted = await import("../src/opencode-tools.js");
+		expect(await w.read(true, restarted.readTimeTool)).toBe(first);
+		expect(w.gets.sort()).toEqual(["r1", "r2"]);
+		expect(await w.read(true, restarted.readTimeTool)).toBe(first);
+		expect(w.gets).toEqual([]);
+	});
+
+	it("ignores entries of another release", async () => {
+		const w = world();
+		await w.read();
+		w.sql("UPDATE node SET release = '0.0.0'");
+		expect(await w.parity()).toEqual(w.cold);
+	});
+
+	it("rebuilds a damaged file and an older schema", async () => {
+		const w = world();
+		await w.read();
+		w.sql("PRAGMA user_version = 0");
+		expect(await w.parity()).toEqual(w.cold);
+		writeFileSync(w.cacheFile, "not a database ".repeat(100));
+		expect(await w.parity()).toEqual(w.cold);
+		expect((await w.parity()).root).toBe(1);
+	});
+
+	it("reads everything when the file is locked, newer or unusable", async () => {
+		const w = world();
+		await w.read();
+		w.sql("PRAGMA user_version = 99");
+		expect(await w.parity()).toEqual(w.cold);
+		expect(w.rows()).toEqual(["a", "b", "root"]);
+		w.sql("PRAGMA user_version = 1");
+		const lock = new DatabaseSync(w.cacheFile);
+		lock.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
+		expect(await w.parity()).toEqual(w.cold);
+		lock.close();
+		expect((await w.parity()).root).toBe(1);
+		const blocked = world();
+		writeFileSync(join(blocked.cacheFile, ".."), "");
+		expect(await blocked.parity()).toEqual(blocked.cold);
+	});
+
+	it("removes the earlier plugin storage cache", async () => {
+		const stored = new Set(["history/root/a", "history/root/root", "other"]);
+		await dropStorageCache({
+			scan: async ({ prefix }: { prefix: string }) => ({
+				entries: [...stored]
+					.filter((key) => key.startsWith(prefix))
+					.map((key) => ({ key, value: null })),
+			}),
+			remove: async (key: string) => void stored.delete(key),
+		} as unknown as Parameters<typeof dropStorageCache>[0]);
+		expect([...stored]).toEqual(["other"]);
 	});
 });

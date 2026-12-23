@@ -19,6 +19,7 @@ interface Execution {
 	outcome: Idle["outcome"];
 	id: string | undefined;
 	prompt: string | undefined;
+	promptID: string | undefined;
 }
 
 export class ExecutionHistory {
@@ -27,6 +28,7 @@ export class ExecutionHistory {
 	private startID: string | undefined;
 	private waits: ReturnType<typeof questionWaits> = [];
 	private prompt: string | undefined;
+	private promptID: string | undefined;
 	private hasUser = false;
 	private hasSynthetic = false;
 	lastIdleId: string | undefined;
@@ -50,7 +52,10 @@ export class ExecutionHistory {
 				this.waits.push(...questionWaits(marker.content));
 			if (marker.type === "user") {
 				this.hasUser = true;
-				this.prompt ??= marker.text;
+				if (this.prompt === undefined && marker.text !== undefined) {
+					this.prompt = marker.text;
+					this.promptID = id;
+				}
 			}
 			return;
 		}
@@ -63,6 +68,7 @@ export class ExecutionHistory {
 				outcome: marker.outcome,
 				id: this.startID,
 				prompt: this.prompt,
+				promptID: this.promptID,
 				background: this.hasSynthetic && !this.hasUser,
 			});
 		}
@@ -70,6 +76,7 @@ export class ExecutionHistory {
 		this.start = undefined;
 		this.startID = undefined;
 		this.prompt = undefined;
+		this.promptID = undefined;
 		this.hasUser = false;
 		this.hasSynthetic = false;
 		this.lastIdleId = id;
@@ -81,6 +88,7 @@ export class ExecutionHistory {
 			start: this.start,
 			id: this.startID,
 			prompt: this.prompt,
+			promptID: this.promptID,
 			waits: this.waits,
 		};
 	}
