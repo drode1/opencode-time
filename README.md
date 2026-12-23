@@ -24,6 +24,8 @@ Add an exact tag to `opencode.json`:
 
 The timer shows active time for the session. Expand a day to see individual runs. After confirmation, × removes a run or day and Clear resets the local session log. Messages and server-side history stay intact. Click it or run `/time` to open the history. The agent gets the `time_list` and `time_last` tools, which read the root session history through the local OpenCode service. `time_list` returns 15 newest tracks by default. Use `offset` and `limit` (1–100) for older tracks; refs keep their positions in the full snapshot.
 
+`time_list` and `time_last` also count subagents of the root session at any depth, found by `parentID`. Their active time goes to the root track during which or after which it happened, up to the start of the next track, so background work that outlives the turn is included. Overlapping intervals are counted once, and `endedAt` moves to the last counted moment. The numbers for a completed track can therefore grow while its background subagents are still working. Without access to the full history, only the current context of the root session is read and subagents are not counted. The Desktop timer and history do not include subagent time.
+
 ## Rune Desktop
 
 The package exports `plugins/time-extension/plugin.toml` as `./gui-experimental`. Only install manually if the Git package has not loaded the timer.
