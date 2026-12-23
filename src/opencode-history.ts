@@ -6,7 +6,7 @@ export type ExecutionMarker =
 	| Pick<Idle, "type" | "time" | "outcome">
 	| {
 			type: "user" | "assistant" | "compaction" | "synthetic";
-			time: { created: number; completed?: number };
+			time: { created: number };
 			text?: string;
 			content?: Parameters<typeof questionWaits>[0];
 	  };
@@ -30,7 +30,6 @@ export class ExecutionHistory {
 	private hasUser = false;
 	private hasSynthetic = false;
 	lastIdleId: string | undefined;
-	lastAt = 0;
 
 	constructor(previous?: ExecutionHistory) {
 		this.completed = previous?.completed.slice() ?? [];
@@ -43,7 +42,6 @@ export class ExecutionHistory {
 			return;
 		}
 		if (marker.type !== "idle") {
-			this.lastAt = Math.max(marker.time.created, marker.time.completed ?? 0);
 			if (this.start === undefined) {
 				this.start = marker.time.created;
 				this.startID = id;
