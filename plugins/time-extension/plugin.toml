@@ -1,8 +1,8 @@
 id = "time-extension"
-name = "Time Extension"
+name = "Time"
 version = "0.10.17"
 contract = "1.15"
-description = "Учёт времени текущей сессии"
+description = "Time tracking for sessions"
 
 [[stores]]
 name = "tracks"

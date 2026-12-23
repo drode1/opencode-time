@@ -230,14 +230,17 @@ module.exports = plugin.defineWindow((ctx) => {
 		dialog.Refresh();
 	}
 	function renderRows(view, session, state) {
-		if (state.groupedRuns !== state.runs || state.language !== tr("title")) {
+		if (
+			state.groupedRuns !== state.runs ||
+			state.language !== tr("backgroundRun")
+		) {
 			state.days = historyDays(
 				state.runs.completed,
 				(at) => system.UtcOffset(at),
 				tr,
 			);
 			state.groupedRuns = state.runs;
-			state.language = tr("title");
+			state.language = tr("backgroundRun");
 		}
 		const days = state.days;
 		const rows = [];
