@@ -46,6 +46,7 @@ export default Plugin.define({
 									session: ctx.session,
 									message: api?.message,
 									sessions: api?.session,
+									storage: ctx.storage,
 								},
 								name,
 								sessionID,
