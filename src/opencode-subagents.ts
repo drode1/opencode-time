@@ -44,21 +44,58 @@ export function unionMs(segments: readonly Segment[]): number {
 }
 
 type Message = Extract<SessionMessageInfo, { type: "assistant" }>;
+type ToolPart = Extract<Message["content"][number], { type: "tool" }>;
+
+// A call that blocked on a loaded subagent only repeats that subagent's time.
+// A background launch completes with the child still "running".
+function awaitsSubagent(part: ToolPart, loaded: ReadonlySet<string>): boolean {
+	if (part.name !== "subagent" || part.state.status === "streaming")
+		return false;
+	const { sessionID, status } = ("metadata" in part.state &&
+		part.state.metadata) || { sessionID: undefined, status: undefined };
+	return (
+		typeof sessionID === "string" &&
+		loaded.has(sessionID) &&
+		!(part.state.status === "completed" && status === "running")
+	);
+}
 
 // Only work with its own evidence counts: the gaps between steps, failed or
 // abandoned steps and tool calls settled after a restart are left out.
-function stepSegments(step: Message, running: boolean, now: number): Segment[] {
+function stepSegments(
+	step: Message,
+	running: boolean,
+	loaded: ReadonlySet<string>,
+	now: number,
+): Segment[] {
 	const waits = questionWaits(step.content);
-	const { created, completed } = step.time;
+	let toolsStarted: number | undefined;
+	for (const part of step.content) {
+		if (part.type !== "tool" || part.time.ran === undefined) continue;
+		toolsStarted = Math.min(toolsStarted ?? part.time.ran, part.time.ran);
+		if (awaitsSubagent(part, loaded))
+			waits.push({ start: part.time.ran, end: part.time.completed });
+	}
+	const { created, streamed, completed } = step.time;
+	// A later step closes an abandoned one with a bare `completed`.
 	const generated =
 		!step.error &&
-		(completed !== undefined || (running && step.retry === undefined));
+		(completed === undefined
+			? running && step.retry === undefined
+			: streamed !== undefined || step.finish !== undefined);
+	// `completed` comes after the tools settle, so generation ends with the
+	// stream, or where the first tool starts when that was not recorded.
 	const segments = generated
-		? activeSegments(created, completed ?? now, waits)
+		? activeSegments(
+				created,
+				streamed ?? toolsStarted ?? completed ?? now,
+				waits,
+			)
 		: [];
 	for (const [index, part] of step.content.entries()) {
 		if (part.type === "tool") {
 			if (part.name === "question" || part.name === "ask") continue;
+			if (awaitsSubagent(part, loaded)) continue;
 			if (part.state.status === "error" && part.state.error.type === "aborted")
 				continue;
 			const { ran, completed: stop } = part.time;
@@ -77,20 +114,21 @@ function stepSegments(step: Message, running: boolean, now: number): Segment[] {
 				nextStart !== undefined &&
 				stop <= nextStart
 			)
-				segments.push(...activeSegments(start, stop, waits));
+				for (const segment of activeSegments(start, stop, waits))
+					segments.push(segment);
 		}
 	}
 	return segments;
 }
-
 async function loadSessionSegments(
 	client: OpenCodeClient["message"],
 	sessionID: string,
 	active: boolean,
+	loaded: ReadonlySet<string>,
 	now: number,
 	signal: AbortSignal,
 ): Promise<Segment[]> {
-	const segments: Segment[] = [];
+	const steps: Segment[][] = [];
 	let cursor: string | undefined;
 	// Messages come newest first, only the newest step can still be running.
 	let newest = true;
@@ -103,13 +141,13 @@ async function loadSessionSegments(
 		);
 		for (const message of page.data) {
 			if (message.type === "assistant")
-				segments.push(...stepSegments(message, active && newest, now));
+				steps.push(stepSegments(message, active && newest, loaded, now));
 			if (["assistant", "user", "compaction", "idle"].includes(message.type))
 				newest = false;
 		}
 		cursor = page.cursor.next ?? undefined;
 	} while (cursor);
-	return segments;
+	return steps.flat();
 }
 
 export async function loadSubagentSegments(
@@ -122,7 +160,7 @@ export async function loadSubagentSegments(
 	now: number,
 	signal: AbortSignal,
 ): Promise<Segment[]> {
-	const segments: Segment[] = [];
+	const loaded = new Set<string>();
 	const active = await client.session.active({ signal });
 	const seen = new Set([rootID]);
 	const parents = [rootID];
@@ -137,19 +175,22 @@ export async function loadSubagentSegments(
 				if (seen.has(child.id)) continue;
 				seen.add(child.id);
 				parents.push(child.id);
-				if (child.time.updated < since) continue;
-				segments.push(
-					...(await loadSessionSegments(
-						client.message,
-						child.id,
-						child.id in active,
-						now,
-						signal,
-					)),
-				);
+				if (child.time.updated >= since) loaded.add(child.id);
 			}
 			cursor = page.data.length ? (page.cursor.next ?? undefined) : undefined;
 		} while (cursor);
 	}
-	return segments;
+	const sessions: Segment[][] = [];
+	for (const id of loaded)
+		sessions.push(
+			await loadSessionSegments(
+				client.message,
+				id,
+				id in active,
+				loaded,
+				now,
+				signal,
+			),
+		);
+	return sessions.flat();
 }
