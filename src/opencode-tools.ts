@@ -1,6 +1,11 @@
 import type { OpenCodeClient } from "@opencode/client";
 import type { Plugin } from "@opencode/plugin";
 import { formatLastTrack, formatTracksList } from "./format.js";
+import {
+	type CacheStore,
+	openCache,
+	type SessionCache,
+} from "./opencode-cache.js";
 import { ExecutionHistory, loadExecutionHistory } from "./opencode-history.js";
 import {
 	activeSegments,
@@ -15,11 +20,49 @@ import type { Interval } from "./types.js";
 type SessionReader = Pick<Plugin.Context, "session">["session"];
 type TimeTool = "time_list" | "time_last";
 
+type Session = Awaited<ReturnType<SessionReader["get"]>>;
+
+async function loadRootHistory(
+	message: OpenCodeClient["message"],
+	session: Session,
+	cache: SessionCache,
+	signal: AbortSignal,
+): Promise<ExecutionHistory> {
+	const revert = JSON.stringify(session.revert ?? null);
+	const cached = await cache.read<{
+		revert: string;
+		lastIdleId: string;
+		completed: ExecutionHistory["completed"];
+	}>(session.id);
+	const previous = new ExecutionHistory();
+	if (cached?.revert === revert) {
+		for (const run of cached.completed) previous.completed.push(run);
+		previous.lastIdleId = cached.lastIdleId;
+	}
+	const history = await loadExecutionHistory(
+		{ message },
+		session.id,
+		signal,
+		previous,
+	);
+	if (history.lastIdleId && history.lastIdleId !== previous.lastIdleId)
+		await cache.write(session.id, {
+			revert,
+			lastIdleId: history.lastIdleId,
+			// only the first line is ever shown as a title
+			completed: history.completed.map((run) => ({
+				...run,
+				prompt: run.prompt?.trimStart().split("\n", 1)[0]?.slice(0, 200),
+			})),
+		});
+	return history;
+}
 export async function readTimeTool(
 	client: {
 		session: Pick<SessionReader, "get" | "context">;
 		message?: OpenCodeClient["message"];
 		sessions?: Pick<OpenCodeClient["session"], "list" | "active">;
+		storage?: CacheStore;
 	},
 	tool: TimeTool,
 	sessionID: string,
@@ -38,12 +81,9 @@ export async function readTimeTool(
 		seen.add(session.id);
 	}
 
+	const cache = openCache(client.storage, session.id);
 	const history = client.message
-		? await loadExecutionHistory(
-				{ message: client.message },
-				session.id,
-				signal,
-			)
+		? await loadRootHistory(client.message, session, cache, signal)
 		: new ExecutionHistory();
 	if (!client.message) {
 		const messages = await client.session.context(
@@ -108,6 +148,7 @@ export async function readTimeTool(
 					first.start,
 					now,
 					signal,
+					cache,
 				)
 			: [];
 	// Subagent time belongs to the root run it falls after, up to the next one.

@@ -1,5 +1,6 @@
 import type { OpenCodeClient, SessionMessageInfo } from "@opencode/client";
 import { questionWaits } from "../plugins/time-extension/tracks.js";
+import type { SessionCache } from "./opencode-cache.js";
 import type { ExecutionHistory } from "./opencode-history.js";
 
 export type Segment = [start: number, end: number];
@@ -136,6 +137,17 @@ function stepSegments(
 	}
 	return segments;
 }
+interface CachedSession {
+	// session info that moves with every new turn or revert
+	stamp: string;
+	// revert marker and subagent ids, which older turns were computed against
+	basis: string;
+	// newest idle message, segments before it never change
+	anchor: string | undefined;
+	closed: boolean;
+	segments: Segment[];
+}
+
 async function loadSessionSegments(
 	client: OpenCodeClient["message"],
 	sessionID: string,
@@ -143,8 +155,13 @@ async function loadSessionSegments(
 	loaded: ReadonlySet<string>,
 	now: number,
 	signal: AbortSignal,
-): Promise<Segment[]> {
-	const steps: Segment[][] = [];
+	previous: CachedSession | undefined,
+) {
+	const open: Segment[][] = [];
+	const settled: Segment[][] = [];
+	let anchor: string | undefined;
+	let closed: boolean | undefined;
+	let reached = false;
 	let cursor: string | undefined;
 	// Messages come newest first, only the newest step can still be running.
 	let newest = true;
@@ -156,14 +173,32 @@ async function loadSessionSegments(
 			{ signal },
 		);
 		for (const message of page.data) {
+			if (message.type === "idle") anchor ??= message.id;
+			if (previous?.anchor && message.id === previous.anchor) {
+				reached = true;
+				break;
+			}
 			if (message.type === "assistant")
-				steps.push(stepSegments(message, active && newest, loaded, now));
-			if (["assistant", "user", "compaction", "idle"].includes(message.type))
+				(anchor ? settled : open).push(
+					stepSegments(message, active && newest, loaded, now),
+				);
+			if (["assistant", "user", "compaction", "idle"].includes(message.type)) {
+				closed ??= message.type === "idle";
 				newest = false;
+			}
 		}
 		cursor = page.cursor.next ?? undefined;
-	} while (cursor);
-	return steps.flat();
+	} while (cursor && !reached);
+
+	// A missing anchor means the history was rewritten and is now read whole.
+	if (reached) settled.push(previous?.segments ?? []);
+	const segments = settled.flat();
+	return {
+		anchor,
+		closed: closed ?? reached,
+		settled: segments,
+		all: open.flat().concat(segments),
+	};
 }
 
 export async function loadSubagentSegments(
@@ -175,11 +210,15 @@ export async function loadSubagentSegments(
 	since: number,
 	now: number,
 	signal: AbortSignal,
+	cache: SessionCache,
 ): Promise<Segment[]> {
-	const loaded = new Set<string>();
 	const active = await client.session.active({ signal });
 	const seen = new Set([rootID]);
 	const parents = [rootID];
+	const children = new Map<string, string[]>();
+	const changed: Awaited<
+		ReturnType<typeof client.session.list>
+	>["data"][number][] = [];
 	for (const parentID of parents) {
 		let cursor: string | undefined;
 		do {
@@ -191,22 +230,48 @@ export async function loadSubagentSegments(
 				if (seen.has(child.id)) continue;
 				seen.add(child.id);
 				parents.push(child.id);
-				if (child.time.updated >= since) loaded.add(child.id);
+				children.set(parentID, [...(children.get(parentID) ?? []), child.id]);
+				if (child.time.updated >= since) changed.push(child);
 			}
 			cursor = page.data.length ? (page.cursor.next ?? undefined) : undefined;
 		} while (cursor);
 	}
 	const sessions: Segment[][] = [];
-	for (const id of loaded)
-		sessions.push(
-			await loadSessionSegments(
-				client.message,
-				id,
-				id in active,
-				loaded,
-				now,
-				signal,
-			),
+	for (const child of changed) {
+		const running = child.id in active;
+		const basis = JSON.stringify([
+			child.revert,
+			[...(children.get(child.id) ?? [])].sort(),
+		]);
+		const stamp = JSON.stringify([
+			child.time.updated,
+			child.time.idle,
+			child.time.busy,
+		]);
+		let previous = await cache.read<CachedSession>(child.id);
+		if (previous?.basis !== basis) previous = undefined;
+		if (previous && !running && previous.closed && previous.stamp === stamp) {
+			sessions.push(previous.segments);
+			continue;
+		}
+		const history = await loadSessionSegments(
+			client.message,
+			child.id,
+			running,
+			seen,
+			now,
+			signal,
+			previous,
 		);
+		sessions.push(history.all);
+		await cache.write(child.id, {
+			stamp,
+			basis,
+			anchor: history.anchor,
+			closed: history.closed,
+			segments: history.settled,
+		} satisfies CachedSession);
+	}
+	await cache.prune(seen);
 	return sessions.flat();
 }
