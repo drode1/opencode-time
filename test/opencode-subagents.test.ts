@@ -82,6 +82,29 @@ describe("subagent time", () => {
 		expect(text).toContain("endedAt=1970-01-01T00:00:20.000Z");
 	});
 
+	it("follows cursor.next to subagents on later pages", async () => {
+		const api = client();
+		const cursors: (string | undefined)[] = [];
+		api.sessions.list = (async ({
+			parentID,
+			cursor,
+		}: {
+			parentID: string;
+			cursor?: string;
+		}) => {
+			if (parentID !== "root") return { data: [], cursor: {} };
+			cursors.push(cursor);
+			return {
+				data: [{ id: cursor ? "late" : "review", time: { updated: 30_000 } }],
+				cursor: cursor ? {} : { next: "page-2" },
+			};
+		}) as unknown as typeof api.sessions.list;
+		// the newest track gets its 2s of extra time only from page two
+		const text = await read("time_list", { limit: 1 }, api);
+		expect(cursors).toEqual([undefined, "page-2"]);
+		expect(text).toContain("durationMs=3000");
+	});
+
 	it("runs an unfinished subagent to now only while it is active", async () => {
 		messages.crashed = run("crashed", 22_000);
 		children.review = ["nested", "crashed"];
