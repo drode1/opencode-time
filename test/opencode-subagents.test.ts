@@ -6,6 +6,12 @@ const signal = new AbortController().signal;
 const run = (id: string, start: number, end?: number) =>
 	[
 		{ id, type: "user", time: { created: start }, text: id },
+		{
+			id: `${id}-step`,
+			type: "assistant",
+			time: { created: start, completed: end },
+			content: [],
+		},
 		...(end === undefined
 			? []
 			: [
@@ -105,7 +111,67 @@ describe("subagent time", () => {
 		expect(text).toContain("durationMs=3000");
 	});
 
-	it("runs an unfinished subagent to now only while it is active", async () => {
+	it("keeps reasoning finished before a failure, not the stall after it", async () => {
+		messages.failed = [
+			{
+				id: "failed-step",
+				type: "assistant",
+				time: { created: 22_000, completed: 29_000 },
+				error: { type: "provider.transport", message: "timeout" },
+				content: [
+					{ type: "reasoning", time: { created: 22_000, completed: 24_000 } },
+					{
+						type: "tool",
+						name: "bash",
+						state: { status: "error", error: { type: "aborted" } },
+						time: { created: 24_000 },
+					},
+					{ type: "reasoning", time: { created: 24_000, completed: 29_000 } },
+				],
+			},
+		] as unknown as SessionMessageInfo[];
+		children.review = ["nested", "failed"];
+		try {
+			// the root run is 20-21s, the late child 20-23s, reasoning 22-24s
+			expect(await read("time_list", { limit: 1 })).toContain(
+				"durationMs=4000",
+			);
+		} finally {
+			delete messages.failed;
+			children.review = ["nested"];
+		}
+	});
+	it("counts a running tool while waiting on a retry, but no stale step", async () => {
+		const running = (id: string, created: number) => ({
+			id,
+			type: "assistant",
+			time: { created },
+			retry: { attempt: 1 },
+			content: [
+				{
+					type: "tool",
+					name: "bash",
+					state: { status: "running" },
+					time: { created, ran: created },
+				},
+			],
+		});
+		messages.busy = [
+			running("stale", 22_000),
+			running("live", 25_000),
+		] as unknown as SessionMessageInfo[];
+		children.review = ["nested", "busy"];
+		try {
+			// 20-23s for the root and late child, then 25-30s for the live tool
+			expect(await read("time_list", { limit: 1 }, client(["busy"]))).toContain(
+				"durationMs=8000",
+			);
+		} finally {
+			delete messages.busy;
+			children.review = ["nested"];
+		}
+	});
+	it("runs an unfinished step to now only while it is active", async () => {
 		messages.crashed = run("crashed", 22_000);
 		children.review = ["nested", "crashed"];
 		try {

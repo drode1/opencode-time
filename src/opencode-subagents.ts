@@ -1,8 +1,6 @@
-import type { OpenCodeClient } from "@opencode/client";
-import {
-	type ExecutionHistory,
-	loadExecutionHistory,
-} from "./opencode-history.js";
+import type { OpenCodeClient, SessionMessageInfo } from "@opencode/client";
+import { questionWaits } from "../plugins/time-extension/tracks.js";
+import type { ExecutionHistory } from "./opencode-history.js";
 
 export type Segment = [start: number, end: number];
 
@@ -45,6 +43,75 @@ export function unionMs(segments: readonly Segment[]): number {
 	return total;
 }
 
+type Message = Extract<SessionMessageInfo, { type: "assistant" }>;
+
+// Only work with its own evidence counts: the gaps between steps, failed or
+// abandoned steps and tool calls settled after a restart are left out.
+function stepSegments(step: Message, running: boolean, now: number): Segment[] {
+	const waits = questionWaits(step.content);
+	const { created, completed } = step.time;
+	const generated =
+		!step.error &&
+		(completed !== undefined || (running && step.retry === undefined));
+	const segments = generated
+		? activeSegments(created, completed ?? now, waits)
+		: [];
+	for (const [index, part] of step.content.entries()) {
+		if (part.type === "tool") {
+			if (part.name === "question" || part.name === "ask") continue;
+			if (part.state.status === "error" && part.state.error.type === "aborted")
+				continue;
+			const { ran, completed: stop } = part.time;
+			const end =
+				stop ?? (running && part.state.status === "running" ? now : undefined);
+			if (ran !== undefined && end !== undefined) segments.push([ran, end]);
+		} else if (part.type === "reasoning" && !generated) {
+			// A failure closes open reasoning too, so require a later part.
+			const next = step.content[index + 1];
+			const start = part.time?.created;
+			const stop = part.time?.completed;
+			const nextStart = next && "time" in next ? next.time?.created : undefined;
+			if (
+				start !== undefined &&
+				stop !== undefined &&
+				nextStart !== undefined &&
+				stop <= nextStart
+			)
+				segments.push(...activeSegments(start, stop, waits));
+		}
+	}
+	return segments;
+}
+
+async function loadSessionSegments(
+	client: OpenCodeClient["message"],
+	sessionID: string,
+	active: boolean,
+	now: number,
+	signal: AbortSignal,
+): Promise<Segment[]> {
+	const segments: Segment[] = [];
+	let cursor: string | undefined;
+	// Messages come newest first, only the newest step can still be running.
+	let newest = true;
+	do {
+		const page = await client.list(
+			cursor
+				? { sessionID, cursor, limit: 100 }
+				: { sessionID, order: "desc", limit: 100 },
+			{ signal },
+		);
+		for (const message of page.data) {
+			if (message.type === "assistant")
+				segments.push(...stepSegments(message, active && newest, now));
+			if (["assistant", "user", "compaction", "idle"].includes(message.type))
+				newest = false;
+		}
+		cursor = page.cursor.next ?? undefined;
+	} while (cursor);
+	return segments;
+}
+
 export async function loadSubagentSegments(
 	client: {
 		session: Pick<OpenCodeClient["session"], "list" | "active">;
@@ -71,19 +138,15 @@ export async function loadSubagentSegments(
 				seen.add(child.id);
 				parents.push(child.id);
 				if (child.time.updated < since) continue;
-				const history = await loadExecutionHistory(client, child.id, signal);
-				// A run left open by a crash or restart ends at its last message.
-				const runs = history.open
-					? [
-							...history.completed,
-							{
-								...history.open,
-								end: child.id in active ? now : history.lastAt,
-							},
-						]
-					: history.completed;
-				for (const run of runs)
-					segments.push(...activeSegments(run.start, run.end, run.waits));
+				segments.push(
+					...(await loadSessionSegments(
+						client.message,
+						child.id,
+						child.id in active,
+						now,
+						signal,
+					)),
+				);
 			}
 			cursor = page.data.length ? (page.cursor.next ?? undefined) : undefined;
 		} while (cursor);
