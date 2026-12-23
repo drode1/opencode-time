@@ -1,6 +1,6 @@
 id = "time-extension"
 name = "Time Extension"
-version = "0.10.14"
+version = "0.10.15"
 contract = "1.15"
 description = "Учёт времени текущей сессии"
 
