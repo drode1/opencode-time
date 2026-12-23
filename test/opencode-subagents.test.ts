@@ -243,6 +243,27 @@ describe("subagent time", () => {
 		);
 	});
 
+	it("does not count CI waits that can be told apart", async () => {
+		const done = { status: "completed" };
+		const step = { streamed: 24_000, completed: 29_000 };
+		const execute = (...tools: string[]) =>
+			call("execute", {
+				status: "completed",
+				metadata: { toolCalls: tools.map((tool) => ({ tool })) },
+			});
+		for (const wait of [
+			call("gitlab-mcp_wait_for_pipeline", done),
+			call("gitlab-mcp_wait_for_job", done),
+			execute("gitlab-mcp.wait_for_pipeline", "gitlab-mcp.wait_for_job"),
+		])
+			expect(await probe(step, [wait])).toBe("durationMs=4000");
+		for (const work of [
+			execute("gitlab-mcp.wait_for_job", "shell"),
+			execute(),
+			call("bash", done),
+		])
+			expect(await probe(step, [work])).toBe("durationMs=9000");
+	});
 	it("reads histories too large to spread into one call", async () => {
 		const api = client();
 		const list = api.message.list;
