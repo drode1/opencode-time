@@ -60,6 +60,22 @@ function awaitsSubagent(part: ToolPart, loaded: ReadonlySet<string>): boolean {
 	);
 }
 
+const isCiWait = (name: unknown) =>
+	typeof name === "string" && /(^|[._-])wait_for_(pipeline|job)$/.test(name);
+
+// Code Mode records no timing per call, so only a script that did nothing but
+// wait for CI can be told apart.
+function waitsForCi(part: ToolPart): boolean {
+	if (part.name !== "execute") return isCiWait(part.name);
+	const calls =
+		"metadata" in part.state ? part.state.metadata?.toolCalls : undefined;
+	return (
+		Array.isArray(calls) &&
+		calls.length > 0 &&
+		calls.every((call) => isCiWait((call as { tool?: unknown } | null)?.tool))
+	);
+}
+
 // Only work with its own evidence counts: the gaps between steps, failed or
 // abandoned steps and tool calls settled after a restart are left out.
 function stepSegments(
@@ -95,7 +111,7 @@ function stepSegments(
 	for (const [index, part] of step.content.entries()) {
 		if (part.type === "tool") {
 			if (part.name === "question" || part.name === "ask") continue;
-			if (awaitsSubagent(part, loaded)) continue;
+			if (awaitsSubagent(part, loaded) || waitsForCi(part)) continue;
 			if (part.state.status === "error" && part.state.error.type === "aborted")
 				continue;
 			const { ran, completed: stop } = part.time;
