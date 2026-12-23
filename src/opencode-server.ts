@@ -3,7 +3,7 @@ import { Service } from "@opencode/client/service";
 import { Plugin } from "@opencode/plugin";
 import { readTimeTool } from "./opencode-tools.js";
 
-async function localMessageApi(signal: AbortSignal) {
+async function localApi(signal: AbortSignal) {
 	const endpoint = await Service.discover();
 	if (!endpoint) return;
 	const client = OpenCode.make({
@@ -12,7 +12,7 @@ async function localMessageApi(signal: AbortSignal) {
 	});
 	const info = await client.server.info({ signal });
 	// A standalone server must never read another OpenCode service's history.
-	if (info.pid === process.pid) return client.message;
+	if (info.pid === process.pid) return client;
 }
 
 export default Plugin.define({
@@ -39,11 +39,13 @@ export default Plugin.define({
 					},
 					options: { codemode: false },
 					async execute(input, { sessionID, signal }) {
+						const api = await localApi(signal);
 						return {
 							content: await readTimeTool(
 								{
 									session: ctx.session,
-									message: await localMessageApi(signal),
+									message: api?.message,
+									sessions: api?.session,
 								},
 								name,
 								sessionID,

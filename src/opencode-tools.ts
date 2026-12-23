@@ -1,8 +1,14 @@
 import type { OpenCodeClient } from "@opencode/client";
 import type { Plugin } from "@opencode/plugin";
-import { activeMs } from "../plugins/time-extension/tracks.js";
 import { formatLastTrack, formatTracksList } from "./format.js";
 import { ExecutionHistory, loadExecutionHistory } from "./opencode-history.js";
+import {
+	activeSegments,
+	clip,
+	loadSubagentSegments,
+	type Segment,
+	unionMs,
+} from "./opencode-subagents.js";
 import { titleFromPrompt, titleFromSessionName } from "./title.js";
 import type { Interval } from "./types.js";
 
@@ -13,6 +19,7 @@ export async function readTimeTool(
 	client: {
 		session: Pick<SessionReader, "get" | "context">;
 		message?: OpenCodeClient["message"];
+		sessions?: Pick<OpenCodeClient["session"], "list" | "active">;
 	},
 	tool: TimeTool,
 	sessionID: string,
@@ -72,16 +79,7 @@ export async function readTimeTool(
 		endedAt:
 			run.end === undefined ? undefined : new Date(run.end).toISOString(),
 		monoStart: 0,
-		durationMs:
-			run.end === undefined
-				? undefined
-				: activeMs(run.start, run.end, run.waits),
 	});
-	const intervals = history.completed.map(toInterval);
-	const latest = intervals.at(-1);
-	const open = history.open;
-	if (tool === "time_list" && open) intervals.push(toInterval(open));
-	const now = Date.now();
 	const { offset = 0, limit = 15 } = page;
 	if (
 		!Number.isSafeInteger(offset) ||
@@ -92,14 +90,53 @@ export async function readTimeTool(
 	) {
 		throw new Error("Expected offset >= 0 and limit 1..100");
 	}
-	const end = Math.max(0, intervals.length - offset);
-	const begin = Math.max(0, end - limit);
+	const open = history.open;
+	const now = Date.now();
+	const runs: (NonNullable<typeof open> & { end?: number })[] = [
+		...history.completed,
+		...(open ? [open] : []),
+	];
+	const count = tool === "time_list" ? runs.length : history.completed.length;
+	const end = Math.max(0, count - (tool === "time_list" ? offset : 0));
+	const begin = Math.max(0, end - (tool === "time_list" ? limit : 1));
+	const first = runs[begin];
+	const subagents =
+		client.message && client.sessions && first && end > begin
+			? await loadSubagentSegments(
+					{ session: client.sessions, message: client.message },
+					session.id,
+					first.start,
+					now,
+					signal,
+				)
+			: [];
+	// Subagent time belongs to the root run it falls after, up to the next one.
+	let openMs = 0;
+	const intervals = runs.slice(begin, end).map((run, index): Interval => {
+		const next = runs[begin + index + 1]?.start ?? now;
+		const delegated: Segment[] = clip(subagents, run.start, next);
+		const ms = unionMs([
+			...activeSegments(run.start, run.end ?? now, run.waits),
+			...delegated,
+		]);
+		const interval = toInterval(run);
+		if (run.end === undefined) {
+			openMs = ms;
+			return interval;
+		}
+		const last = Math.max(run.end, ...delegated.map(([, stop]) => stop));
+		return {
+			...interval,
+			endedAt: new Date(last).toISOString(),
+			durationMs: ms,
+		};
+	});
+	const latest = intervals.at(-1);
 	const text =
 		tool === "time_list"
-			? formatTracksList(intervals.slice(begin, end), {
+			? formatTracksList(intervals, {
 					refOffset: offset,
-					openElapsedMs: () =>
-						open ? activeMs(open.start, now, open.waits) : 0,
+					openElapsedMs: () => openMs,
 				})
 			: latest
 				? formatLastTrack(latest)
@@ -108,7 +145,7 @@ export async function readTimeTool(
 		tool === "time_list" && begin > 0
 			? `${text}\nOlder tracks: time_list(offset=${offset + limit})`
 			: text;
-	return client.message
+	return client.message && client.sessions
 		? result
 		: `${result}\n\nПолная история недоступна на этом сервере. Показаны только треки из текущего контекста OpenCode.`;
 }
