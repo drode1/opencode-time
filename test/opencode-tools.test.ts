@@ -38,6 +38,10 @@ const messages: SessionMessageInfo[] = [
 
 function client() {
 	return {
+		sessions: {
+			list: async () => ({ data: [], cursor: {} }),
+			active: async () => ({}),
+		} as unknown as OpenCodeClient["session"],
 		session: {
 			get: async ({ sessionID }) => {
 				if (sessionID === "leaf") return { id: "leaf", parentID: "child" };
