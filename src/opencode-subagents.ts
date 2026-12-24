@@ -61,22 +61,6 @@ function awaitsSubagent(part: ToolPart, loaded: ReadonlySet<string>): boolean {
 	);
 }
 
-const isCiWait = (name: unknown) =>
-	typeof name === "string" && /(^|[._-])wait_for_(pipeline|job)$/.test(name);
-
-// Code Mode records no timing per call, so only a script that did nothing but
-// wait for CI can be told apart.
-function waitsForCi(part: ToolPart): boolean {
-	if (part.name !== "execute") return isCiWait(part.name);
-	const calls =
-		"metadata" in part.state ? part.state.metadata?.toolCalls : undefined;
-	return (
-		Array.isArray(calls) &&
-		calls.length > 0 &&
-		calls.every((call) => isCiWait((call as { tool?: unknown } | null)?.tool))
-	);
-}
-
 // Only work with its own evidence counts: the gaps between steps, failed or
 // abandoned steps and tool calls settled after a restart are left out.
 function stepSegments(
@@ -112,7 +96,7 @@ function stepSegments(
 	for (const [index, part] of step.content.entries()) {
 		if (part.type === "tool") {
 			if (part.name === "question" || part.name === "ask") continue;
-			if (awaitsSubagent(part, loaded) || waitsForCi(part)) continue;
+			if (awaitsSubagent(part, loaded)) continue;
 			if (part.state.status === "error" && part.state.error.type === "aborted")
 				continue;
 			const { ran, completed: stop } = part.time;
@@ -137,7 +121,7 @@ function stepSegments(
 	}
 	return segments;
 }
-interface CachedHistory {
+export interface CachedHistory {
 	// session info that moves with every new turn or revert
 	stamp: string;
 	// revert marker and subagent ids, which older turns were computed against
@@ -153,7 +137,7 @@ interface CachedNode {
 	children: string[];
 	history?: CachedHistory;
 }
-async function loadSessionSegments(
+export async function loadSessionSegments(
 	client: OpenCodeClient["message"],
 	sessionID: string,
 	active: boolean,
@@ -234,7 +218,7 @@ export async function loadSubagentSegments(
 	now: number,
 	signal: AbortSignal,
 	cache: SessionCache,
-): Promise<Segment[]> {
+): Promise<{ segments: Segment[]; loaded: Set<string> }> {
 	const active = await client.session.active({ signal });
 	const seen = new Set([rootID]);
 	const queue: Child[] = [];
@@ -306,5 +290,5 @@ export async function loadSubagentSegments(
 		cache.write(child.id, { stamp, children, history } satisfies CachedNode);
 	}
 	cache.prune(seen);
-	return sessions.flat();
+	return { segments: sessions.flat(), loaded: seen };
 }

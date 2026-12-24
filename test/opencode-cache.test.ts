@@ -148,7 +148,7 @@ function world() {
 		db.exec(query);
 		db.close();
 	};
-	const cold = { root: 3, a: 3, b: 2, listed: ["a", "b", "root"] };
+	const cold = { root: 6, a: 3, b: 2, listed: ["a", "b", "root"] };
 	return {
 		messages,
 		sessions,
@@ -174,7 +174,7 @@ describe("history cache", () => {
 		// the new turn and the previous idle fit into two pages
 		expect(await w.parity()).toEqual({ ...warm, a: 2, listed: ["a", "root"] });
 		w.messages.root?.push(...turn("r3", 300, 2));
-		expect(await w.parity()).toEqual({ ...warm, root: 2 });
+		expect(await w.parity()).toEqual({ ...warm, root: 4 });
 	});
 
 	it("finds subagents spawned deeper and keeps listing their parents", async () => {
@@ -302,7 +302,7 @@ describe("history cache", () => {
 		w.sql("PRAGMA user_version = 99");
 		expect(await w.parity()).toEqual(w.cold);
 		expect(w.rows()).toEqual(["a", "b", "root"]);
-		w.sql("PRAGMA user_version = 1");
+		w.sql("PRAGMA user_version = 2");
 		const lock = new DatabaseSync(w.cacheFile);
 		lock.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
 		expect(await w.parity()).toEqual(w.cold);
