@@ -79,13 +79,21 @@ it("loads completed server executions in order and groups them by date with conf
 	const service = {
 		I18n: { T: (k: string) => catalog[k] },
 		Store: {
-			Value: () => ({
-				Get: () => cutoffs,
-				Set: (v: typeof cutoffs) => {
-					cutoffs = v;
-				},
-				Changed: { Connect: vi.fn() },
-			}),
+			Value: (name: string) => {
+				if (name === "markers")
+					return {
+						Get: () => ({}) as typeof cutoffs,
+						Set: vi.fn(),
+						Changed: { Connect: vi.fn() },
+					};
+				return {
+					Get: () => cutoffs,
+					Set: (v: typeof cutoffs) => {
+						cutoffs = v;
+					},
+					Changed: { Connect: vi.fn() },
+				};
+			},
 		},
 		Server: { RequestAsync: request, EncodeUri: encodeURIComponent },
 		Sessions: {
