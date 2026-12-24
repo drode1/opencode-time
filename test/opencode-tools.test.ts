@@ -3,7 +3,16 @@ import { describe, expect, it, vi } from "vitest";
 import { readTimeTool } from "../src/opencode-tools.js";
 
 const signal = new AbortController().signal;
+const model = { id: "model", providerID: "provider" };
 const messages: SessionMessageInfo[] = [
+	{
+		id: "in-progress-step",
+		type: "assistant",
+		agent: "build",
+		model,
+		time: { created: 12_000 },
+		content: [],
+	},
 	{
 		id: "in-progress",
 		type: "user",
@@ -15,6 +24,15 @@ const messages: SessionMessageInfo[] = [
 		type: "idle",
 		time: { created: 9_000 },
 		outcome: "failed",
+	},
+	{
+		id: "second-step",
+		type: "assistant",
+		agent: "build",
+		model,
+		time: { created: 5_000, completed: 9_000 },
+		finish: "stop",
+		content: [],
 	},
 	{
 		id: "second-prompt",
@@ -29,6 +47,15 @@ const messages: SessionMessageInfo[] = [
 		outcome: "succeeded",
 	},
 	{
+		id: "first-step",
+		type: "assistant",
+		agent: "build",
+		model,
+		time: { created: 1_000, completed: 3_000 },
+		finish: "stop",
+		content: [],
+	},
+	{
 		id: "first-prompt",
 		type: "user",
 		time: { created: 1_000 },
@@ -40,7 +67,7 @@ function client() {
 	return {
 		sessions: {
 			list: async () => ({ data: [], cursor: {} }),
-			active: async () => ({}),
+			active: async () => ({ root: { type: "running" } }),
 		} as unknown as OpenCodeClient["session"],
 		session: {
 			get: async ({ sessionID }) => {
@@ -51,15 +78,15 @@ function client() {
 			},
 			context: async ({ sessionID }) => {
 				expect(sessionID).toBe("root");
-				return messages.slice(0, 3).reverse();
+				return messages.slice(0, 4).reverse();
 			},
 		} as OpenCodeClient["session"],
 		message: {
 			list: async ({ sessionID, cursor }) => {
 				expect(sessionID).toBe("root");
 				return cursor
-					? { data: messages.slice(2), cursor: {} }
-					: { data: messages.slice(0, 2), cursor: { next: "older" } };
+					? { data: messages.slice(3), cursor: {} }
+					: { data: messages.slice(0, 3), cursor: { next: "older" } };
 			},
 		} satisfies OpenCodeClient["message"],
 	};

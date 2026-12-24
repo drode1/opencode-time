@@ -62,7 +62,7 @@ const tool = (
 });
 
 // The root works for one second, so anything above it is delegated time.
-const root = [user("root", 0), idle("root-idle", 1)];
+const root = [user("root", 0), answer("root-step", 0, 1), idle("root-idle", 1)];
 
 async function durationSeconds(
 	children: Record<string, SessionMessageInfo[]>,
@@ -190,7 +190,7 @@ describe("gaps in subagent time", () => {
 		expect(await durationSeconds({ stalled, working })).toBe(1 + 10 + 60 + 10);
 	});
 
-	it("still counts gaps between steps of the root itself", async () => {
+	it("skips gaps between steps of the root itself", async () => {
 		expect(
 			await durationSeconds({}, [
 				user("root", 0),
@@ -198,6 +198,102 @@ describe("gaps in subagent time", () => {
 				answer("retried", 310, 320),
 				idle("root-idle", 320),
 			]),
-		).toBe(320);
+		).toBe(20);
+	});
+
+	it("skips a root stall, an empty error and a restart gap", async () => {
+		expect(
+			await durationSeconds({}, [
+				user("root", 0),
+				answer("first", 0, 10),
+				step("timeout", 10, 310, {
+					finish: "error",
+					error: { type: "provider.transport", message: "Request timed out" },
+				}),
+				answer("next", 310, 320),
+				idle("root-idle", 320),
+			]),
+		).toBe(20);
+		expect(
+			await durationSeconds({}, [
+				user("root", 0),
+				answer("first", 0, 10),
+				step("stale", 10, undefined, {
+					content: [
+						tool("bash", 10, 310, {
+							status: "error",
+							input: {},
+							error: {
+								type: "aborted",
+								message: "Tool execution interrupted: bash",
+							},
+						}),
+					],
+				}),
+				answer("resumed", 310, 320),
+				idle("root-idle", 320),
+			]),
+		).toBe(20);
+	});
+
+	it("counts a child that works while the root is idle", async () => {
+		const child = [
+			user("child", 100),
+			answer("work", 100, 160),
+			idle("child-idle", 160),
+		];
+		expect(
+			await durationSeconds({ child }, [
+				user("root", 0),
+				answer("first", 0, 10),
+				answer("retried", 310, 320),
+				idle("root-idle", 320),
+			]),
+		).toBe(20 + 60);
+	});
+
+	it("counts a CI wait on the root and on a subagent", async () => {
+		const wait = tool("gitlab-mcp_wait_for_pipeline", 10, 70);
+		expect(
+			await durationSeconds({}, [
+				user("root", 0),
+				step("waiting", 0, 70, {
+					content: [wait],
+					finish: "tool-calls",
+					time: { created: 0, streamed: 10_000, completed: 70_000 },
+				}),
+				idle("root-idle", 70),
+			]),
+		).toBe(70);
+		const child = [
+			user("child", 10),
+			step("waiting", 10, 70, {
+				content: [tool("gitlab-mcp_wait_for_job", 20, 70)],
+				finish: "tool-calls",
+				time: { created: 10_000, streamed: 20_000, completed: 70_000 },
+			}),
+			idle("child-idle", 70),
+		];
+		expect(await durationSeconds({ child })).toBe(1 + 60);
+	});
+
+	it("counts a CI wait that overlaps an idle root once", async () => {
+		const child = [
+			user("child", 20),
+			step("waiting", 20, 80, {
+				content: [tool("wait_for_pipeline", 20, 80)],
+				finish: "tool-calls",
+				time: { created: 20_000, streamed: 20_000, completed: 80_000 },
+			}),
+			idle("child-idle", 80),
+		];
+		expect(
+			await durationSeconds({ child }, [
+				user("root", 0),
+				answer("first", 0, 10),
+				answer("retried", 90, 100),
+				idle("root-idle", 100),
+			]),
+		).toBe(20 + 60);
 	});
 });

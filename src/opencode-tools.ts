@@ -5,7 +5,9 @@ import { digest, openCache, type SessionCache } from "./opencode-cache.js";
 import { ExecutionHistory, loadExecutionHistory } from "./opencode-history.js";
 import {
 	activeSegments,
+	type CachedHistory,
 	clip,
+	loadSessionSegments,
 	loadSubagentSegments,
 	type Segment,
 	unionMs,
@@ -19,6 +21,13 @@ type TimeTool = "time_list" | "time_last";
 type Session = Awaited<ReturnType<SessionReader["get"]>>;
 
 type Run = NonNullable<ExecutionHistory["open"]>;
+
+type RootCache = {
+	revert: string;
+	lastIdleId: string;
+	completed: ExecutionHistory["completed"];
+	work?: CachedHistory;
+};
 
 // Prompt text is never cached on disk. A restored run fetches it again and
 // keeps the title line for the life of the process.
@@ -57,11 +66,7 @@ async function loadRootHistory(
 	signal: AbortSignal,
 ): Promise<ExecutionHistory> {
 	const revert = digest(session.revert);
-	const cached = cache.read<{
-		revert: string;
-		lastIdleId: string;
-		completed: ExecutionHistory["completed"];
-	}>(session.id);
+	const cached = cache.read<RootCache>(session.id);
 	const previous = new ExecutionHistory();
 	if (cached?.revert === revert) {
 		for (const run of cached.completed) previous.completed.push(run);
@@ -78,9 +83,62 @@ async function loadRootHistory(
 			revert,
 			lastIdleId: history.lastIdleId,
 			completed: history.completed.map(({ prompt, ...run }) => run),
+			work: cached?.revert === revert ? cached.work : undefined,
 		});
 	return history;
 }
+
+async function loadRootWork(
+	client: Parameters<typeof readTimeTool>[0],
+	session: Session,
+	cache: SessionCache,
+	loaded: ReadonlySet<string>,
+	now: number,
+	signal: AbortSignal,
+	lastIdleId: string | undefined,
+): Promise<Segment[]> {
+	if (!client.message) return [];
+	const revert = digest(session.revert);
+	const stamp = digest([
+		(session as { time?: unknown }).time,
+		session.revert,
+		lastIdleId,
+	]);
+	const children = [...loaded].filter((id) => id !== session.id).sort();
+	const basis = digest([session.revert, children]);
+	const cached = cache.read<RootCache>(session.id);
+	const previous =
+		cached?.revert === revert && cached.work?.basis === basis
+			? cached.work
+			: undefined;
+	const running = client.sessions
+		? session.id in (await client.sessions.active({ signal }))
+		: false;
+	if (previous && !running && previous.closed && previous.stamp === stamp)
+		return previous.segments;
+	const work = await loadSessionSegments(
+		client.message,
+		session.id,
+		running,
+		loaded,
+		now,
+		signal,
+		previous,
+	);
+	if (cached?.revert === revert && cached.lastIdleId)
+		cache.write(session.id, {
+			...cached,
+			work: {
+				stamp,
+				basis,
+				anchor: work.anchor,
+				closed: work.closed,
+				segments: work.settled,
+			},
+		});
+	return work.all;
+}
+
 export async function readTimeTool(
 	client: {
 		session: Pick<SessionReader, "get" | "context">;
@@ -180,7 +238,7 @@ async function report(
 	const end = Math.max(0, count - (tool === "time_list" ? offset : 0));
 	const begin = Math.max(0, end - (tool === "time_list" ? limit : 1));
 	const first = runs[begin];
-	const subagents =
+	const delegated =
 		client.message && client.sessions && first && end > begin
 			? await loadSubagentSegments(
 					{ session: client.sessions, message: client.message },
@@ -190,7 +248,19 @@ async function report(
 					signal,
 					cache,
 				)
-			: [];
+			: { segments: [] as Segment[], loaded: new Set([session.id]) };
+	const rootWork =
+		client.message && first && end > begin
+			? await loadRootWork(
+					client,
+					session,
+					cache,
+					delegated.loaded,
+					now,
+					signal,
+					history.lastIdleId,
+				)
+			: undefined;
 	const prompts = await Promise.all(
 		runs
 			.slice(begin, end)
@@ -200,17 +270,17 @@ async function report(
 	let openMs = 0;
 	const intervals = runs.slice(begin, end).map((run, index): Interval => {
 		const next = runs[begin + index + 1]?.start ?? now;
-		const delegated: Segment[] = clip(subagents, run.start, next);
-		const ms = unionMs([
-			...activeSegments(run.start, run.end ?? now, run.waits),
-			...delegated,
-		]);
+		const own: Segment[] = rootWork
+			? clip(rootWork, run.start, next)
+			: activeSegments(run.start, run.end ?? now, run.waits);
+		const extra: Segment[] = clip(delegated.segments, run.start, next);
+		const ms = unionMs([...own, ...extra]);
 		const interval = toInterval(run, prompts[index]);
 		if (run.end === undefined) {
 			openMs = ms;
 			return interval;
 		}
-		const last = delegated.reduce(
+		const last = extra.reduce(
 			(latest, [, stop]) => Math.max(latest, stop),
 			run.end,
 		);

@@ -243,7 +243,7 @@ describe("subagent time", () => {
 		);
 	});
 
-	it("does not count CI waits that can be told apart", async () => {
+	it("counts CI waits that can be told apart", async () => {
 		const done = { status: "completed" };
 		const step = { streamed: 24_000, completed: 29_000 };
 		const execute = (...tools: string[]) =>
@@ -256,7 +256,7 @@ describe("subagent time", () => {
 			call("gitlab-mcp_wait_for_job", done),
 			execute("gitlab-mcp.wait_for_pipeline", "gitlab-mcp.wait_for_job"),
 		])
-			expect(await probe(step, [wait])).toBe("durationMs=4000");
+			expect(await probe(step, [wait])).toBe("durationMs=9000");
 		for (const work of [
 			execute("gitlab-mcp.wait_for_job", "shell"),
 			execute(),

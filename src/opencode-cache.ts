@@ -7,7 +7,7 @@ import type { Plugin } from "@opencode/plugin";
 import manifest from "../package.json" with { type: "json" };
 
 // Bump together with a migration in `migrate`.
-const SCHEMA = 1;
+const SCHEMA = 2;
 const DAY = 86_400_000;
 const KEEP = 30 * DAY;
 
