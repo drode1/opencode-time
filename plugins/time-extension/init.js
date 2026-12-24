@@ -16,6 +16,8 @@ module.exports = plugin.defineWindow((ctx) => {
 	const server = ctx.GetService("Server");
 	const system = ctx.GetService("System");
 	const cutoffs = ctx.GetService("Store").Value("cutoffs", {});
+	const markersStore = ctx.GetService("Store").Value("markers", {});
+	const markerTypes = "user,assistant,compaction,synthetic,idle";
 	const sessionKey = (session) =>
 		JSON.stringify([session.serverId, session.id]);
 
@@ -29,10 +31,14 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (!state || (state.version !== version && !state.loading)) {
 			state = { ...state, version, loading: true, error: false };
 			histories.set(key, state);
-			load(session, state.markers)
+			load(session, state.markers ?? markersStore.Get()[key])
 				.then(
 					({ markers, runs }) => {
 						state.markers = markers;
+						markersStore.Set({
+							...markersStore.Get(),
+							[key]: markers,
+						});
 						state.source = runs;
 						state.runs = undefined;
 						state.groupedRuns = undefined;
@@ -62,48 +68,59 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 	// Messages older than a finished run no longer change, so a reload stops
 	// at the newest cached idle marker and keeps everything before it.
+	function pushMarker(markers, message) {
+		const { type, id, time, text, content } = message;
+		if (time?.created == null) return markers;
+		const waits =
+			type === "user" || type === "assistant" ? questionWaits(content) : [];
+		return markers.concat({
+			type,
+			id: type === "idle" ? id : undefined,
+			at: time.created,
+			text:
+				type === "user"
+					? text?.trimStart().slice(0, 101).split("\n", 1)[0]?.trim()
+					: undefined,
+			waits,
+		});
+	}
 	async function load(session, known = []) {
 		const anchors = new Map(known.flatMap((m, i) => (m.id ? [[m.id, i]] : [])));
 		let anchor;
 		const scope = { server: session.serverId, directory: session.directory };
-		const path = `/api/session/${server.EncodeUri(session.id)}/message?limit=100`;
+		const base = `/api/session/${server.EncodeUri(session.id)}/message?limit=100&types=${markerTypes}`;
 		let markers = [];
 		let cursor;
 		const seen = new Set();
 		do {
 			const page = await server.RequestAsync(
 				"GET",
-				path + (cursor ? `&cursor=${server.EncodeUri(cursor)}` : "&order=desc"),
+				base + (cursor ? `&cursor=${server.EncodeUri(cursor)}` : "&order=desc"),
 				undefined,
 				scope,
 			);
 			if (!page.ok || !Array.isArray(page.json?.data))
 				throw Error("Session history unavailable");
-			for (const m of page.json.data) {
-				if (m.type === "idle") anchor = anchors.get(m.id);
+			const data = page.json.data;
+			for (let i = 0; i < data.length; i++) {
+				const message = data[i];
+				if (message.type === "idle") anchor = anchors.get(message.id);
 				if (anchor !== undefined) {
 					markers = markers.concat(known.slice(anchor));
 					break;
 				}
 				if (
-					["user", "assistant", "compaction", "synthetic", "idle"].includes(
-						m.type,
-					)
+					message.type === "user" ||
+					message.type === "assistant" ||
+					message.type === "compaction" ||
+					message.type === "synthetic" ||
+					message.type === "idle"
 				)
-					markers.push({
-						type: m.type,
-						id: m.type === "idle" ? m.id : undefined,
-						at: m.time.created,
-						text:
-							m.type === "user"
-								? m.text?.trimStart().slice(0, 101).split("\n", 1)[0]?.trim()
-								: undefined,
-						waits: questionWaits(m.content),
-					});
+					markers = pushMarker(markers, message);
 			}
 			cursor = page.json.cursor?.next;
 			if (cursor && seen.has(cursor)) throw Error("Repeated history cursor");
-			seen.add(cursor);
+			if (cursor) seen.add(cursor);
 		} while (cursor && anchor === undefined);
 		const completed = [];
 		let start;

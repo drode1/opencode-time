@@ -60,9 +60,22 @@ function harness(histories: Record<string, Message[]>) {
 		};
 	};
 	const signal = { Connect: vi.fn() };
+	const persisted: { markers: Record<string, unknown[]> } = { markers: {} };
 	const services: Record<string, unknown> = {
 		I18n: { T: (key: string) => key },
-		Store: { Value: () => ({ Get: () => ({}), Changed: signal }) },
+		Store: {
+			Value: (name: string) => {
+				if (name === "markers")
+					return {
+						Get: () => persisted.markers,
+						Set: (v: typeof persisted.markers) => {
+							persisted.markers = v;
+						},
+						Changed: signal,
+					};
+				return { Get: () => ({}), Changed: signal };
+			},
+		},
 		Server: { RequestAsync: request, EncodeUri: encodeURIComponent },
 		Sessions: {
 			Get: (id: string) => sessions[id],
@@ -172,4 +185,30 @@ it("keeps cached history after a failed reload", async () => {
 	view.change("A");
 	await view.expectLabel("A", "15 с");
 	expect(view.requests).toHaveLength(2);
+});
+
+it("requests only execution markers and finishes a long heavy history", async () => {
+	const heavy = "x".repeat(50_000);
+	const history: Message[] = [];
+	for (let i = 0; i < 90; i++) {
+		const start = 100_000 + i * 10;
+		history.push({ id: `run-${i}-user`, type: "user", time: at(start) });
+		history.push({
+			id: `run-${i}-assistant`,
+			type: "assistant",
+			time: at(start + 1),
+			content: [{ type: "text", text: heavy }],
+		});
+		history.push({
+			id: `run-${i}-idle`,
+			type: "idle",
+			time: at(start + 2),
+		});
+	}
+	const view = harness({ A: history });
+	await view.expectLabel("A", "3 м");
+	expect(view.requests[0]).toContain(
+		"types=user,assistant,compaction,synthetic,idle",
+	);
+	expect(view.requests.length).toBeGreaterThan(40);
 });
