@@ -19,8 +19,79 @@ permissions:
   contents: read
 
 jobs:
+  auto-release:
+    name: Auto release
+    if: >-
+      github.server_url == 'https://github.com' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      !contains(github.event.head_commit.message, '[skip ci]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: auto-release-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run check
+          git diff --check
+      - name: Bump patch, tag and build assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          version=$(python3 .deploy/version-manifest.py next-patch "$PWD" .version-bump.json)
+          test -z "$(git ls-remote --tags origin "refs/tags/v${version}")" || { echo "Tag v${version} already exists" >&2; exit 1; }
+          .deploy/bump-version.sh "$version"
+          npm run check
+          git add -f .version-bump.json package.json package-lock.json plugins/time-extension/plugin.toml
+          git commit -m "Подготовил выпуск v${version} [skip ci]"
+          git tag -a "v${version}" -m "Релиз v${version}"
+          out="$RUNNER_TEMP/packages"
+          mkdir -p "$out"
+          npm pack --ignore-scripts --pack-destination "$out"
+          for manifest in plugins/*/plugin.toml; do
+            [[ -f "$manifest" ]] || continue
+            name=$(basename "$(dirname "$manifest")")
+            (cd plugins && zip -qr "$out/${name}-rune-plugin-v${version}.zip" "$name")
+          done
+          echo "TAG=v${version}" >> "$GITHUB_ENV"
+          echo "PACKAGES=$out" >> "$GITHUB_ENV"
+      - name: Push version commit and tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          git push --atomic origin HEAD:main "refs/tags/${TAG}"
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$PACKAGES"/* --clobber
+          else
+            gh release create "$TAG" "$PACKAGES"/* --title "$TAG" --notes "PATCH: backward-compatible release from main." --verify-tag
+          fi
+
   select:
-    if: github.server_url == 'https://github.com'
+    if: >-
+      github.server_url == 'https://github.com' &&
+      !(github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.pick.outputs.tag }}
