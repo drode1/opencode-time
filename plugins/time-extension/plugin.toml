@@ -1,6 +1,6 @@
 id = "time-extension"
 name = "Time"
-version = "1.0.3"
+version = "1.0.4"
 contract = "1.15"
 description = "Time tracking for sessions"
 
