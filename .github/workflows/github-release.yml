@@ -87,14 +87,6 @@ jobs:
           else
             gh release create "$TAG" "$PACKAGES"/* --title "$TAG" --notes "PATCH: backward-compatible release from main." --verify-tag
           fi
-      - name: Mirror release to Forgejo
-        if: github.server_url == 'https://github.com'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
-        shell: bash
-        run: bash scripts/sync-forgejo-release.sh "$TAG"
 
   select:
     if: >-
@@ -286,12 +278,3 @@ jobs:
           else
             gh release create "$TAG" out/* --title "$TAG" --generate-notes --verify-tag
           fi
-      - name: Mirror release to Forgejo
-        if: github.server_url == 'https://github.com'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          FORGEJO_TOKEN: ${{ secrets.FORGEJO_TOKEN }}
-          TAG: ${{ needs.select.outputs.tag }}
-        shell: bash
-        run: bash scripts/sync-forgejo-release.sh "$TAG"
