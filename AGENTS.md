@@ -18,7 +18,7 @@ npm run check
 
 ## Версии и выпуск
 
-Версия пакета и lockfile синхронизируются с `plugins/time-extension/plugin.toml` через `.version-bump.json`. Release CI выпускает только тег `vX.Y.Z`. Не используйте ветку `opencode-dist`.
+Версия пакета и lockfile синхронизируются с `plugins/time-extension/plugin.toml` через `.version-bump.json`. Основной репозиторий - Forgejo `e.remezov/opencode-time`: job `release` на push в `main` поднимает patch-версию, ставит тег `vX.Y.Z` и создаёт релиз. GitHub `drode1/opencode-time` - зеркало, релиз там публикует `github-release.yml` по тегу. Напрямую в GitHub не отправляй. Не используйте ветку `opencode-dist`.
 
 ### Семантическое версионирование
 
