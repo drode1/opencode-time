@@ -67,7 +67,7 @@ jobs:
           for manifest in plugins/*/plugin.toml; do
             [[ -f "$manifest" ]] || continue
             name=$(basename "$(dirname "$manifest")")
-            (cd plugins && zip -qr "$out/${name}-rune-plugin-v${version}.zip" "$name")
+            (cd plugins && zip -qr "$out/${name}-opencode-plugin-v${version}.zip" "$name")
           done
           echo "TAG=v${version}" >> "$GITHUB_ENV"
           echo "PACKAGES=$out" >> "$GITHUB_ENV"
@@ -235,7 +235,7 @@ jobs:
           for manifest in plugins/*/plugin.toml; do
             [[ -f "$manifest" ]] || continue
             name=$(basename "$(dirname "$manifest")")
-            (cd plugins && zip -qr "$out/${name}-rune-plugin-${TAG}.zip" "$name")
+            (cd plugins && zip -qr "$out/${name}-opencode-plugin-${TAG}.zip" "$name")
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: env.TAG != ''

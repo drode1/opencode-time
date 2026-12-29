@@ -9,7 +9,7 @@ Time tracking for sessions
 
 > **Disclaimer.** This is an independent plugin. It is not affiliated with, endorsed by or maintained by the OpenCode project or Anomaly.
 
-Tracks the active time of OpenCode turns. The repository holds the OpenCode integration and a Rune UI plugin.
+Tracks the active time of OpenCode turns. The repository holds the OpenCode integration and a OpenCode UI plugin.
 
 ## OpenCode Desktop
 
@@ -30,11 +30,11 @@ The timer shows active time for the session. Expand a day to see individual runs
 
 To avoid rereading long histories, the tools keep a cache in their own SQLite file, `<data>/opencode/plugin-time/cache.db`, where `<data>` is `$XDG_DATA_HOME` or `~/.local/share` (file mode 0600, WAL). It holds timestamps, message and session ids and digests, never message text. A warm call reads the tail of the root history, only the subagents whose history changed or is still unfinished, and lists only the root and the subagents that are running, have changed or already have their own subagents. After a restart, titles are read again by message id. A revert, a missing checkpoint or a new plugin version causes a full read. A damaged file is rebuilt; a locked, unusable or newer one is skipped and the history is read in full. Entries of deleted sessions are removed, and entries unused for 30 days expire. The cache that earlier versions kept in OpenCode's plugin storage is deleted on start. A subagent attached to an idle session by a direct API call, without any activity in that session, is picked up only after the session changes. Neighbouring sessions, such as other agents of a fleet, are not added up: only the session's own tree counts.
 
-## Rune Desktop
+## OpenCode Desktop
 
 The package exports `plugins/time-extension/plugin.toml` as `./gui-experimental`. Only install manually if the Git package has not loaded the timer.
 
-Download `time-extension-rune-plugin-vX.Y.Z.zip` from [Releases](https://github.com/drode1/opencode-time/releases) or take `plugins/time-extension` from the tag, and copy it to `<data>/plugins/time-extension/`. On macOS `<data>` is `~/Library/Application Support/rune-opencode`. No build is needed. Allow the plugin on first start.
+Download `time-extension-opencode-plugin-vX.Y.Z.zip` from [Releases](https://github.com/drode1/opencode-time/releases) or take `plugins/time-extension` from the tag, and copy it to `<data>/plugins/time-extension/`. On macOS `<data>` is `~/Library/Application Support/opencode`. No build is needed. Allow the plugin on first start.
 
 ## Development
 

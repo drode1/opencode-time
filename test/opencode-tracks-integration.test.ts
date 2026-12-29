@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 
-// Rune loads plugin .js files as CommonJS regardless of the repository's package type.
+// OpenCode loads plugin .js files as CommonJS regardless of the repository's package type.
 const plugin = { exports: {} };
 runInNewContext(
 	readFileSync(
