@@ -19,7 +19,7 @@ Install and update the plugin from the Git package in `opencode.json` over SSH w
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "git+ssh://git@git.eremezov.ru/e.remezov/opencode-time.git#vX.Y.Z"
+    "git+ssh://git@github.com/drode1/opencode-time.git#vX.Y.Z"
   ]
 }
 ```
@@ -45,7 +45,7 @@ The server package keeps its OpenCode and legacy PsychoScript adapters in TypeSc
 To roll back, change the versioned tag in the same `git+ssh://` plugin entry in `opencode.json` to a previously published tag, then restart OpenCode. Rollback uses the same Git package and versioned ref, so it needs no manual cloning, no `opencode-desktop --plugin-dir`, and no `rm -rf` plugin deletion. To list published tags without cloning the repository:
 
 ```sh
-git ls-remote --tags git@git.eremezov.ru:e.remezov/opencode-time.git 'refs/tags/v*'
+git ls-remote --tags git@github.com:drode1/opencode-time.git 'refs/tags/v*'
 ```
 
 ## Development

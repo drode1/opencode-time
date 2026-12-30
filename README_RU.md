@@ -19,7 +19,7 @@ Time tracking for sessions
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "git+ssh://git@git.eremezov.ru/e.remezov/opencode-time.git#vX.Y.Z"
+    "git+ssh://git@github.com/drode1/opencode-time.git#vX.Y.Z"
   ]
 }
 ```
@@ -45,7 +45,7 @@ Time tracking for sessions
 Для отката укажите в той же записи плагина `git+ssh://` в `opencode.json` ранее опубликованный тег и перезапустите OpenCode. Откат идёт через тот же Git-пакет и версию по тегу, без ручного клонирования, без `opencode-desktop --plugin-dir` и без удаления каталогов плагина через `rm -rf`. Посмотреть опубликованные теги без клонирования репозитория:
 
 ```sh
-git ls-remote --tags git@git.eremezov.ru:e.remezov/opencode-time.git 'refs/tags/v*'
+git ls-remote --tags git@github.com:drode1/opencode-time.git 'refs/tags/v*'
 ```
 
 ## Разработка
