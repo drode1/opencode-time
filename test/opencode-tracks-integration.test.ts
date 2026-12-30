@@ -1,25 +1,11 @@
-import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
-
-// OpenCode loads plugin .js files as CommonJS regardless of the repository's package type.
-const plugin = { exports: {} };
-runInNewContext(
-	readFileSync(
-		new URL("../plugins/time-extension/tracks.js", import.meta.url),
-		"utf8",
-	),
-	{ module: plugin },
-);
-type Track = { startedAt: string; endedAt?: string; title: string };
-const { startTrack, stopTrack, totalMs, exportTracks, formatTrackRange } =
-	plugin.exports as {
-		startTrack(tracks: Track[], startedAt: string, title: string): Track[];
-		stopTrack(tracks: Track[], endedAt: string): Track[];
-		totalMs(tracks: Track[], now: string): number;
-		exportTracks(tracks: Track[]): string;
-		formatTrackRange(startedAt: string, endedAt?: string): string;
-	};
+import {
+	exportTracks,
+	formatTrackRange,
+	startTrack,
+	stopTrack,
+	totalMs,
+} from "../plugins/time-extension/tracks.js";
 
 it("суммирует активное время без простоя и экспортирует исходные timestamps", () => {
 	const start = "2026-10-02T09:00:00.111+03:00";

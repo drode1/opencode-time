@@ -36,9 +36,9 @@ Time tracking for sessions
 
 ## Desktop UI и sidecar
 
-Пакет экспортирует `plugins/time-extension/plugin.toml` через `./gui-experimental`, поэтому UI-плагин Desktop загружается из того же Git-пакета. При первом запуске разрешите плагин в **Settings → Extensions → Plugins**, если OpenCode показывает `Waiting for your OK`.
+Пакет экспортирует `plugins/time-extension/plugin.toml` через `./gui-experimental`, поэтому UI-плагин Desktop загружается из того же Git-пакета. Он рассчитан на контракт GUI 1.23, который есть в OpenCode Desktop с версии 2.6.7. При первом запуске разрешите плагин в **Settings → Extensions → Plugins**, если OpenCode показывает `Waiting for your OK`.
 
-Серверный пакет сохраняет адаптеры OpenCode и legacy PsychoScript на TypeScript/JavaScript. Расчёты активного времени и объединения интервалов выполняет упакованный Rust `opencode-time-sidecar` через построчный stdio RPC, когда бинарник для платформы хоста доступен. Теги выпуска содержат sidecar для Linux x64 и macOS arm64 в `dist/sidecar/`; если бинарника для платформы хоста нет, например при установке из Git на Windows или Intel macOS, те же расчёты выполняет встроенная реализация на TypeScript. UI-путь в `plugins/time-extension` не изменён.
+Адаптеры OpenCode в серверном пакете написаны на TypeScript. Расчёты активного времени и объединения интервалов выполняет упакованный Rust `opencode-time-sidecar` через построчный stdio RPC, когда бинарник для платформы хоста доступен. Теги выпуска содержат sidecar для Linux x64 и macOS arm64 в `dist/sidecar/`; если бинарника для платформы хоста нет, например при установке из Git на Windows или Intel macOS, те же расчёты выполняет встроенная реализация на TypeScript. Экраны Desktop в `plugins/time-extension` написаны на TSX для Psychoscript, движка JavaScript в OpenCode Desktop: приложение читает `init.tsx` и `tracks.ts` как есть, сборка не нужна.
 
 ## Откат
 

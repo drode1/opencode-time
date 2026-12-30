@@ -22,5 +22,18 @@
 		"rules": {
 			"preset": "recommended"
 		}
-	}
+	},
+	"overrides": [
+		{
+			"includes": ["plugins/**/*.tsx"],
+			"linter": {
+				"rules": {
+					"a11y": "off",
+					"correctness": {
+						"noVoidElementsWithChildren": "off"
+					}
+				}
+			}
+		}
+	]
 }

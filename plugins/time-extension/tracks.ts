@@ -1,22 +1,28 @@
-/** @typedef {string | number} Timestamp */
-/** @typedef {{title: string, startedAt: Timestamp, endedAt?: Timestamp}} Track */
+type Timestamp = string | number;
+export interface Track {
+	title: string;
+	startedAt: Timestamp;
+	endedAt?: Timestamp;
+}
+export type Translate = (key: string) => string;
 
-/** @param {Track[]} tracks @param {Timestamp} startedAt @param {string} title */
-function startTrack(tracks, startedAt, title) {
+export function startTrack(
+	tracks: Track[],
+	startedAt: Timestamp,
+	title: string,
+): Track[] {
 	const last = tracks[tracks.length - 1];
 	if (last && last.endedAt === undefined) return tracks;
 	return [...tracks, { startedAt, title }];
 }
 
-/** @param {Track[]} tracks @param {Timestamp} endedAt */
-function stopTrack(tracks, endedAt) {
+export function stopTrack(tracks: Track[], endedAt: Timestamp): Track[] {
 	const last = tracks[tracks.length - 1];
 	if (!last || last.endedAt !== undefined) return tracks;
 	return [...tracks.slice(0, -1), { ...last, endedAt }];
 }
 
-/** @param {Track[]} tracks @param {Timestamp} now */
-function totalMs(tracks, now) {
+export function totalMs(tracks: Track[], now: Timestamp): number {
 	return tracks.reduce((sum, track) => {
 		const start = new Date(track.startedAt).getTime();
 		const end = new Date(track.endedAt ?? now).getTime();
@@ -24,17 +30,17 @@ function totalMs(tracks, now) {
 	}, 0);
 }
 
-/** @param {Timestamp} timestamp */
-function localDateTime(timestamp) {
+function localDateTime(timestamp: Timestamp) {
 	const date = new Date(timestamp);
-	/** @param {number} n */
-	const pad = (n) => String(n).padStart(2, "0");
+	const pad = (n: number) => String(n).padStart(2, "0");
 	const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 	return { day, time: `${pad(date.getHours())}:${pad(date.getMinutes())}` };
 }
 
-/** @param {Timestamp} startedAt @param {Timestamp} [endedAt] */
-function formatTrackRange(startedAt, endedAt) {
+export function formatTrackRange(
+	startedAt: Timestamp,
+	endedAt?: Timestamp,
+): string {
 	const start = localDateTime(startedAt);
 	const left = `${start.day} ${start.time}`;
 	if (endedAt === undefined) return left;
@@ -43,39 +49,36 @@ function formatTrackRange(startedAt, endedAt) {
 	return `${left} → ${right}`;
 }
 
-/** @param {Track[]} tracks */
-function exportTracks(tracks) {
+export function exportTracks(tracks: Track[]): string {
 	return JSON.stringify(tracks, null, 2);
 }
 
-module.exports = {
-	activeMs,
-	questionWaits,
-	startTrack,
-	stopTrack,
-	totalMs,
-	formatTrackRange,
-	exportTracks,
-};
-
-function duration(ms, tr = (value) => value) {
+export function duration(ms: number, tr: Translate = (value) => value): string {
 	let seconds = Math.max(0, Math.floor(ms / 1000));
-	const parts = [];
+	const parts: string[] = [];
 	for (const [size, label] of [
 		[86400, "д"],
 		[3600, "ч"],
 		[60, "м"],
-	]) {
-		const count = Math.floor(seconds / Number(size));
-		if (count) parts.push(`${count} ${tr(String(label))}`);
-		seconds %= Number(size);
+	] as const) {
+		const count = Math.floor(seconds / size);
+		if (count) parts.push(`${count} ${tr(label)}`);
+		seconds %= size;
 	}
 	if (seconds || !parts.length) parts.push(`${seconds} ${tr("с")}`);
 	return parts.join(" ");
 }
-/** @typedef {{start:number, end?:number}} Wait */
-/** @param {readonly {type:string, name?:string, time?:{ran?:number,completed?:number}}[]} [content] @returns {Wait[]} */
-function questionWaits(content = []) {
+
+export interface Wait {
+	start: number;
+	end?: number;
+}
+export interface MessagePart {
+	type: string;
+	name?: string;
+	time?: { ran?: number; completed?: number };
+}
+export function questionWaits(content: readonly MessagePart[] = []): Wait[] {
 	return content.flatMap((part) => {
 		if (
 			part.type !== "tool" ||
@@ -87,8 +90,11 @@ function questionWaits(content = []) {
 	});
 }
 
-/** @param {number} start @param {number} end @param {readonly Wait[]} [waits] */
-function activeMs(start, end, waits = []) {
+export function activeMs(
+	start: number,
+	end: number,
+	waits: readonly Wait[] = [],
+): number {
 	let cursor = start;
 	let active = 0;
 	for (const wait of [...waits].sort((a, b) => a.start - b.start)) {
@@ -99,7 +105,27 @@ function activeMs(start, end, waits = []) {
 	return active + Math.max(0, end - cursor);
 }
 
-function runsSince(runs, cutoff, removed = new Set()) {
+/** One finished run: from the first message to the idle marker after it. */
+export interface Run {
+	id: string;
+	startedAt: number;
+	endedAt: number;
+	waits: Wait[];
+	prompt?: string;
+	background?: boolean;
+}
+/** A session's finished runs and the one still going, when `start` is set. */
+export interface Runs {
+	completed: Run[];
+	waits: Wait[];
+	start?: number;
+	total: number;
+}
+export function runsSince(
+	runs: Runs,
+	cutoff: number,
+	removed: ReadonlySet<string> = new Set(),
+): Runs {
 	if (!cutoff && !removed.size) return runs;
 	const completed = runs.completed
 		.filter((r) => !removed.has(r.id) && (!cutoff || r.endedAt > cutoff))
@@ -114,24 +140,41 @@ function runsSince(runs, cutoff, removed = new Set()) {
 		),
 	};
 }
-module.exports.runsSince = runsSince;
 
-function historyDays(rows, offset, tr) {
-	const groups = new Map();
-	const local = (at) => new Date(at + offset(at) * 1000);
+export interface HistoryEntry {
+	id: string;
+	interval: string;
+	elapsed: number;
+	title: string;
+}
+export interface HistoryDay {
+	date: string;
+	title: string;
+	total: number;
+	entries: HistoryEntry[];
+}
+export function historyDays(
+	rows: readonly Run[],
+	offset: (at: number) => number,
+	tr: Translate,
+): HistoryDay[] {
+	const groups = new Map<string, HistoryDay>();
+	const local = (at: number) => new Date(at + offset(at) * 1000);
 	for (const row of rows) {
 		const a = local(row.startedAt),
 			start = a.toISOString(),
 			end = local(row.endedAt).toISOString();
 		const date = start.slice(0, 10);
-		if (!groups.has(date))
-			groups.set(date, {
+		let day = groups.get(date);
+		if (!day) {
+			day = {
 				date,
 				title: `${date} (${tr(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][a.getUTCDay()])})`,
 				total: 0,
 				entries: [],
-			});
-		const day = groups.get(date);
+			};
+			groups.set(date, day);
+		}
 		const elapsed = activeMs(row.startedAt, row.endedAt, row.waits);
 		const finish = end.startsWith(date)
 			? end.slice(11, 16)
@@ -146,5 +189,3 @@ function historyDays(rows, offset, tr) {
 	}
 	return [...groups.values()].reverse();
 }
-module.exports.historyDays = historyDays;
-module.exports.duration = duration;

@@ -1,6 +1,5 @@
-import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
+import { loadGui } from "./gui-module.js";
 
 type Message = {
 	id: string;
@@ -8,21 +7,6 @@ type Message = {
 	time: { created: number };
 	content?: object[];
 };
-
-function load(file: string, modules: Record<string, unknown> = {}) {
-	const module = { exports: {} };
-	runInNewContext(
-		readFileSync(
-			new URL(`../plugins/time-extension/${file}.js`, import.meta.url),
-			"utf8",
-		),
-		{
-			module,
-			require: (id: string) => modules[id],
-		},
-	);
-	return module.exports;
-}
 
 const at = (seconds: number) => ({ created: seconds * 1000 });
 const run = (name: string, start: number, seconds: number): Message[] => [
@@ -88,8 +72,8 @@ function harness(histories: Record<string, Message[]>) {
 	};
 	type Pill = { show: (props: object) => { label: string } };
 	const pills: Pill[] = [];
-	const setup = load("init", {
-		"./tracks": load("tracks"),
+	const setup = loadGui("init", {
+		"./tracks": loadGui("tracks"),
 		"@opencode/plugin": { defineWindow: (fn: unknown) => fn },
 		"@opencode/ui": {},
 	}) as (ctx: unknown) => void;

@@ -1,29 +1,6 @@
 import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
-
-function load(
-	file: string,
-	modules: Record<string, unknown> = {},
-	globals = {},
-) {
-	const module = { exports: {} };
-	runInNewContext(
-		readFileSync(
-			new URL(`../plugins/time-extension/${file}.js`, import.meta.url),
-			"utf8",
-		),
-		{
-			...globals,
-			module,
-			require: (id: string) => {
-				if (!(id in modules)) throw new Error(`Unknown module: ${id}`);
-				return modules[id];
-			},
-		},
-	);
-	return module.exports;
-}
+import { loadGui } from "./gui-module.js";
 
 it("loads completed server executions in order and groups them by date with confirmation and scoped totals", async () => {
 	const first = Date.UTC(2026, 11, 6, 10, 15);
@@ -111,8 +88,8 @@ it("loads completed server executions in order and groups them by date with conf
 	};
 	const pill = vi.fn(() => ({ Refresh: vi.fn() })),
 		dialog = vi.fn(() => ({ Refresh: vi.fn() }));
-	const setup = load("init", {
-		"./tracks": load("tracks"),
+	const setup = loadGui("init", {
+		"./tracks": loadGui("tracks"),
 		"@opencode/plugin": { defineWindow: (fn: unknown) => fn },
 		"@opencode/ui": {
 			row: (p: object, c: unknown[]) => [p, ...c],
@@ -263,7 +240,9 @@ it("loads completed server executions in order and groups them by date with conf
 });
 
 it("formats seconds, minutes, hours and days", () => {
-	const { duration } = load("tracks") as { duration: (ms: number) => string };
+	const { duration } = loadGui("tracks") as {
+		duration: (ms: number) => string;
+	};
 	expect([0, 59, 60, 80, 3903, 97565].map((s) => duration(s * 1000))).toEqual([
 		"0 с",
 		"59 с",
@@ -275,7 +254,7 @@ it("formats seconds, minutes, hours and days", () => {
 });
 
 it("keeps only time after clearing, including a run that crosses the cutoff", () => {
-	const { runsSince } = load("tracks") as {
+	const { runsSince } = loadGui("tracks") as {
 		runsSince: (r: object, cutoff: number) => unknown;
 	};
 	expect(
@@ -306,7 +285,7 @@ it("keeps only time after clearing, including a run that crosses the cutoff", ()
 });
 
 it("показывает новые дни выше старых в истории", () => {
-	const { historyDays } = load("tracks") as {
+	const { historyDays } = loadGui("tracks") as {
 		historyDays: (
 			rows: { startedAt: number; endedAt: number }[],
 			offset: () => number,
@@ -332,7 +311,7 @@ it("показывает новые дни выше старых в истори
 });
 
 it("excludes only saved IDs across reloads and keeps newer entries on the same day", () => {
-	const { runsSince } = load("tracks") as {
+	const { runsSince } = loadGui("tracks") as {
 		runsSince: (
 			runs: object,
 			cutoff: number,
