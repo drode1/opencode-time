@@ -161,6 +161,9 @@ jobs:
               grep -Fx "package/${file#./}" "$RUNNER_TEMP/contents"
             done
           fi
+          if [[ "$GITHUB_REPOSITORY" == */opencode-time ]]; then
+            grep -Fx 'package/dist/sidecar/linux-x64/opencode-time-sidecar' "$RUNNER_TEMP/contents"
+          fi
           for manifest in plugins/*/plugin.toml; do
             [[ -f "$manifest" ]] || continue
             name=$(basename "$(dirname "$manifest")")

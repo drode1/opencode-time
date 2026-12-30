@@ -34,7 +34,7 @@ Time tracking for sessions
 
 Пакет экспортирует `plugins/time-extension/plugin.toml` через `./gui-experimental`. Ручная установка нужна только если панель не загружена из Git.
 
-Серверный пакет сохраняет адаптеры OpenCode и legacy PsychoScript на TypeScript/JavaScript. Расчёты активного времени и объединения интервалов выполняет упакованный Rust `opencode-time-sidecar` через построчный stdio RPC; UI-путь в `plugins/time-extension` не изменён.
+Серверный пакет сохраняет адаптеры OpenCode и legacy PsychoScript на TypeScript/JavaScript. Расчёты активного времени и объединения интервалов выполняет упакованный Rust `opencode-time-sidecar` через построчный stdio RPC, когда бинарник для платформы хоста доступен. Теги выпуска содержат Linux x64 sidecar в `dist/sidecar/linux-x64/`; если его нет, например при установке из Git на macOS или Windows, те же расчёты выполняет встроенная реализация на TypeScript. UI-путь в `plugins/time-extension` не изменён.
 
 Скачайте `time-extension-opencode-plugin-vX.Y.Z.zip` из [Releases](https://github.com/drode1/opencode-time/releases) или возьмите `plugins/time-extension` из тега и скопируйте в `<data>/plugins/time-extension/`. В macOS `<data>` — `~/Library/Application Support/opencode`. Сборка не нужна. При первом запуске подтвердите включение плагина.
 
