@@ -1,0 +1,9 @@
+[package]
+name = "time-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "opencode-time-sidecar"
+path = "src/main.rs"

@@ -2,6 +2,7 @@ import type { OpenCodeClient, SessionMessageInfo } from "@opencode/client";
 import { questionWaits } from "../plugins/time-extension/tracks.js";
 import { digest, type SessionCache } from "./opencode-cache.js";
 import type { ExecutionHistory } from "./opencode-history.js";
+import { type TimeSegment, timeCoreUnionMs } from "./sidecar.js";
 
 export type Segment = [start: number, end: number];
 
@@ -35,13 +36,7 @@ export function clip(
 }
 
 export function unionMs(segments: readonly Segment[]): number {
-	let cursor = Number.NEGATIVE_INFINITY;
-	let total = 0;
-	for (const [start, end] of [...segments].sort((a, b) => a[0] - b[0])) {
-		total += Math.max(0, end - Math.max(start, cursor));
-		cursor = Math.max(cursor, end);
-	}
-	return total;
+	return timeCoreUnionMs(segments as readonly TimeSegment[]);
 }
 
 type Message = Extract<SessionMessageInfo, { type: "assistant" }>;
