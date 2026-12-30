@@ -166,6 +166,7 @@ export function formatLastTrack(
 	const lines = [
 		human,
 		`title=${title}`,
+		...(interval.links?.length ? [`links=${interval.links.join(" ")}`] : []),
 		`status=${open ? "open" : "closed"}`,
 		`duration=${duration}`,
 		`durationMs=${Math.floor(elapsedMs)}`,
@@ -273,6 +274,8 @@ export function formatTracksList(
 		);
 		lines.push(`${indent}ref=${ref}`);
 		lines.push(`${indent}title=${title}`);
+		if (interval.links?.length)
+			lines.push(`${indent}links=${interval.links.join(" ")}`);
 		lines.push(`${indent}status=${open ? "open" : "closed"}`);
 		lines.push(`${indent}duration=${duration}`);
 		lines.push(`${indent}durationMs=${Math.floor(elapsedMs)}`);

@@ -9,6 +9,7 @@ export interface Interval {
 	parentIntervalId: string | null;
 	parentAgentId: string | null;
 	title: string;
+	links?: string[];
 	generation: number;
 	startedAt: string;
 	endedAt?: string;

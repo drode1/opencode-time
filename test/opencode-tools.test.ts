@@ -110,12 +110,14 @@ describe("OpenCode time tools", () => {
 		expect(text).toContain("id=second-prompt\nagentKind=main");
 		expect(text).toContain("ref=1\ntitle=Запиши время\nstatus=open");
 		expect(text).toContain("id=in-progress\nagentKind=main");
+		expect(text).not.toContain("links=");
 	});
 
 	it("returns the latest completed track in the same machine-readable format", async () => {
 		const text = await readTimeTool(client(), "time_last", "root", signal);
 		expect(text.match(/durationMs=\d+/g)).toEqual(["durationMs=4000"]);
 		expect(text).toContain("id=second-prompt\nagentKind=main");
+		expect(text).not.toContain("links=");
 	});
 });
 

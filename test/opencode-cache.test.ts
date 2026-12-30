@@ -22,7 +22,12 @@ const signal = new AbortController().signal;
 // A turn of `seconds` with one confirmed step.
 const turn = (id: string, at: number, seconds: number) =>
 	[
-		{ id, type: "user", time: { created: at * 1000 }, text: `secret ${id}` },
+		{
+			id,
+			type: "user",
+			time: { created: at * 1000 },
+			text: `secret ${id}\nhttps://gitlab.example.test/group/project/-/merge_requests/${id === "r2" ? "54" : "1"}`,
+		},
 		{
 			id: `${id}-step`,
 			type: "assistant",
@@ -271,6 +276,9 @@ describe("history cache", () => {
 		const w = world();
 		const first = await w.read();
 		expect(first).toContain("secret r2");
+		expect(first).toContain(
+			"links=https://gitlab.example.test/group/project/-/merge_requests/54",
+		);
 		vi.resetModules();
 		const restarted = await import("../src/opencode-tools.js");
 		expect(await w.read(true, restarted.readTimeTool)).toBe(first);

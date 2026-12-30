@@ -12,7 +12,11 @@ import {
 	type Segment,
 	unionMs,
 } from "./opencode-subagents.js";
-import { titleFromPrompt, titleFromSessionName } from "./title.js";
+import {
+	linksFromPrompt,
+	titleFromPrompt,
+	titleFromSessionName,
+} from "./title.js";
 import type { Interval } from "./types.js";
 
 type SessionReader = Pick<Plugin.Context, "session">["session"];
@@ -30,18 +34,24 @@ type RootCache = {
 };
 
 // Prompt text is never cached on disk. A restored run fetches it again and
-// keeps the title line for the life of the process.
-const titles = new Map<string, string>();
+// keeps only derived metadata for the life of the process.
+type PromptDetails = { title?: string; links: string[] };
+const promptDetails = new Map<string, PromptDetails>();
+
+function detailsFromPrompt(prompt: string): PromptDetails {
+	return { title: titleFromPrompt(prompt), links: linksFromPrompt(prompt) };
+}
 
 async function loadPrompt(
 	sessions: Pick<OpenCodeClient["session"], "message"> | undefined,
 	sessionID: string,
 	run: Run,
 	signal: AbortSignal,
-): Promise<string | undefined> {
+): Promise<PromptDetails | undefined> {
 	const id = run.promptID;
-	if (run.prompt !== undefined || !id || !sessions) return run.prompt;
-	const known = titles.get(id);
+	if (run.prompt !== undefined) return detailsFromPrompt(run.prompt);
+	if (!id || !sessions) return undefined;
+	const known = promptDetails.get(id);
 	if (known !== undefined) return known;
 	try {
 		const message = await sessions.message.get(
@@ -49,10 +59,10 @@ async function loadPrompt(
 			{ signal },
 		);
 		if (message.type !== "user") return undefined;
-		const line = message.text.trimStart().split("\n", 1)[0] ?? "";
-		if (titles.size >= 5000) titles.clear();
-		titles.set(id, line.slice(0, 200));
-		return titles.get(id);
+		const details = detailsFromPrompt(message.text);
+		if (promptDetails.size >= 5000) promptDetails.clear();
+		promptDetails.set(id, details);
+		return details;
 	} catch {
 		signal.throwIfAborted();
 		return undefined;
@@ -200,7 +210,7 @@ async function report(
 	}
 	const toInterval = (
 		run: NonNullable<typeof history.open> & { end?: number },
-		prompt: string | undefined,
+		prompt: PromptDetails | undefined,
 	): Interval => ({
 		id: run.id ?? `${session.id}:${run.start}`,
 		sessionId: session.id,
@@ -210,8 +220,8 @@ async function report(
 		parentIntervalId: null,
 		parentAgentId: null,
 		title:
-			titleFromPrompt(prompt ?? "") ??
-			titleFromSessionName(session.title ?? "", session.id),
+			prompt?.title ?? titleFromSessionName(session.title ?? "", session.id),
+		...(prompt?.links.length ? { links: prompt.links } : {}),
 		generation: 0,
 		startedAt: new Date(run.start).toISOString(),
 		endedAt:
