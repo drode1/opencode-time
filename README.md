@@ -34,7 +34,7 @@ To avoid rereading long histories, the tools keep a cache in their own SQLite fi
 
 The package exports `plugins/time-extension/plugin.toml` as `./gui-experimental`. Only install manually if the Git package has not loaded the timer.
 
-The server package keeps its OpenCode and legacy PsychoScript adapters in TypeScript/JavaScript. Active-time and interval-union calculations run in the packaged Rust `opencode-time-sidecar` over line-oriented stdio RPC when the binary for the host platform is available. Release tags contain the Linux x64 sidecar in `dist/sidecar/linux-x64/`; when it is absent, for example in a Git install on macOS or Windows, the same calculations use the bundled TypeScript implementation. The Desktop UI path in `plugins/time-extension` remains unchanged.
+The server package keeps its OpenCode and legacy PsychoScript adapters in TypeScript/JavaScript. Active-time and interval-union calculations run in the packaged Rust `opencode-time-sidecar` over line-oriented stdio RPC when the binary for the host platform is available. Release tags contain the Linux x64 and macOS arm64 sidecars in `dist/sidecar/`; when the binary for the host platform is absent, for example in a Git install on Windows or Intel macOS, the same calculations use the bundled TypeScript implementation. The Desktop UI path in `plugins/time-extension` remains unchanged.
 
 Download `time-extension-opencode-plugin-vX.Y.Z.zip` from [Releases](https://github.com/drode1/opencode-time/releases) or take `plugins/time-extension` from the tag, and copy it to `<data>/plugins/time-extension/`. On macOS `<data>` is `~/Library/Application Support/opencode`. No build is needed. Allow the plugin on first start.
 
