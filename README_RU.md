@@ -9,7 +9,13 @@ Time tracking for sessions
 
 > **Дисклеймер.** Это независимый плагин. Он не связан с проектом OpenCode и компанией Anomaly, не одобрен и не поддерживается ими.
 
-Плагин учитывает активное время ходов OpenCode. Репозиторий содержит интеграцию для OpenCode и UI-плагин OpenCode.
+Плагин учитывает активное время ходов OpenCode. Репозиторий содержит интеграцию для OpenCode и UI-плагин OpenCode Desktop.
+
+## Требования
+
+- **Таймер и история в десктопе:** OpenCode Desktop 2.6.7 или новее (контракт GUI 1.23).
+- **`time_list` и `time_last`:** сервер OpenCode 2.x. Больше ставить ничего не нужно: на macOS с Apple Silicon и на Linux x64 работает упакованный Rust sidecar, на других платформах встроенный TypeScript.
+- **Разработка:** Node.js, npm и Rust toolchain из `rust-toolchain.toml`.
 
 ## OpenCode Desktop
 
@@ -36,7 +42,7 @@ Time tracking for sessions
 
 ## Desktop UI и sidecar
 
-Пакет экспортирует `plugins/time-extension/plugin.toml` через `./gui-experimental`, поэтому UI-плагин Desktop загружается из того же Git-пакета. Он рассчитан на контракт GUI 1.23, который есть в OpenCode Desktop с версии 2.6.7. При первом запуске разрешите плагин в **Settings → Extensions → Plugins**, если OpenCode показывает `Waiting for your OK`.
+Пакет экспортирует `plugins/time-extension/plugin.toml` через `./gui-experimental`, поэтому UI-плагин Desktop загружается из того же Git-пакета. При первом запуске разрешите плагин в **Settings → Extensions → Plugins**, если OpenCode показывает `Waiting for your OK`.
 
 Адаптеры OpenCode в серверном пакете написаны на TypeScript. Расчёты активного времени и объединения интервалов выполняет упакованный Rust `opencode-time-sidecar` через построчный stdio RPC, когда бинарник для платформы хоста доступен. Теги выпуска содержат sidecar для Linux x64 и macOS arm64 в `dist/sidecar/`; если бинарника для платформы хоста нет, например при установке из Git на Windows или Intel macOS, те же расчёты выполняет встроенная реализация на TypeScript. Экраны Desktop в `plugins/time-extension` написаны на TSX для Psychoscript, движка JavaScript в OpenCode Desktop: приложение читает `init.tsx` и `tracks.ts` как есть, сборка не нужна.
 

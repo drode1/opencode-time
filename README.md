@@ -9,7 +9,13 @@ Time tracking for sessions
 
 > **Disclaimer.** This is an independent plugin. It is not affiliated with, endorsed by or maintained by the OpenCode project or Anomaly.
 
-Tracks the active time of OpenCode turns. The repository holds the OpenCode integration and a OpenCode UI plugin.
+Tracks the active time of OpenCode turns. The repository holds the OpenCode integration and an OpenCode Desktop UI plugin.
+
+## Requirements
+
+- **Timer and history on the desktop:** OpenCode Desktop 2.6.7 or newer (GUI contract 1.23).
+- **`time_list` and `time_last`:** an OpenCode 2.x server. Nothing else to install: macOS on Apple silicon and Linux x64 use the packaged Rust sidecar, other platforms the bundled TypeScript.
+- **Development:** Node.js, npm and the Rust toolchain from `rust-toolchain.toml`.
 
 ## OpenCode Desktop
 
@@ -36,7 +42,7 @@ To avoid rereading long histories, the tools keep a cache in their own SQLite fi
 
 ## Desktop UI and sidecar
 
-The package exports `plugins/time-extension/plugin.toml` as `./gui-experimental`, so the Desktop UI plugin loads from the same Git package. It targets GUI contract 1.23, which OpenCode Desktop has since 2.6.7. On first start allow the plugin in **Settings → Extensions → Plugins** if OpenCode shows `Waiting for your OK`.
+The package exports `plugins/time-extension/plugin.toml` as `./gui-experimental`, so the Desktop UI plugin loads from the same Git package. On first start allow the plugin in **Settings → Extensions → Plugins** if OpenCode shows `Waiting for your OK`.
 
 The server package keeps its OpenCode adapters in TypeScript. Active-time and interval-union calculations run in the packaged Rust `opencode-time-sidecar` over line-oriented stdio RPC when the binary for the host platform is available. Release tags contain the Linux x64 and macOS arm64 sidecars in `dist/sidecar/`; when the binary for the host platform is absent, for example in a Git install on Windows or Intel macOS, the same calculations use the bundled TypeScript implementation. The desktop screens in `plugins/time-extension` are TSX for Psychoscript, OpenCode Desktop's JavaScript engine: the app reads `init.tsx` and `tracks.ts` as they are, so nothing is built.
 
