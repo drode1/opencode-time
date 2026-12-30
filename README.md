@@ -13,16 +13,18 @@ Tracks the active time of OpenCode turns. The repository holds the OpenCode inte
 
 ## OpenCode Desktop
 
-Add an exact tag to `opencode.json`:
+Install and update the plugin from the Git package in `opencode.json` over SSH with a published tag:
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
-    "git+https://github.com/drode1/opencode-time.git#vX.Y.Z"
+    "git+ssh://git@git.eremezov.ru/e.remezov/opencode-time.git#vX.Y.Z"
   ]
 }
 ```
+
+Do not clone or copy plugin files manually, do not install with `opencode-desktop --plugin-dir`, and do not remove plugin directories to upgrade.
 
 The timer shows active time for the session. Expand a day to see individual runs. After confirmation, × removes a run or day and Clear resets the local session log. Messages and server-side history stay intact. Click it or run `/time` to open the history. The agent gets the `time_list` and `time_last` tools, which read the root session history through the local OpenCode service. `time_list` returns 15 newest tracks by default. Use `offset` and `limit` (1–100) for older tracks; refs keep their positions in the full snapshot.
 
@@ -32,13 +34,19 @@ The machine-readable output includes the existing title, status, duration, times
 
 To avoid rereading long histories, the tools keep a cache in their own SQLite file, `<data>/opencode/plugin-time/cache.db`, where `<data>` is `$XDG_DATA_HOME` or `~/.local/share` (file mode 0600, WAL). It holds timestamps, message and session ids and digests, never message text. A warm call reads the tail of the root history, only the subagents whose history changed or is still unfinished, and lists only the root and the subagents that are running, have changed or already have their own subagents. After a restart, titles are read again by message id. A revert, a missing checkpoint or a new plugin version causes a full read. A damaged file is rebuilt; a locked, unusable or newer one is skipped and the history is read in full. Entries of deleted sessions are removed, and entries unused for 30 days expire. The cache that earlier versions kept in OpenCode's plugin storage is deleted on start. A subagent attached to an idle session by a direct API call, without any activity in that session, is picked up only after the session changes. Neighbouring sessions, such as other agents of a fleet, are not added up: only the session's own tree counts.
 
-## OpenCode Desktop
+## Desktop UI and sidecar
 
-The package exports `plugins/time-extension/plugin.toml` as `./gui-experimental`. Only install manually if the Git package has not loaded the timer.
+The package exports `plugins/time-extension/plugin.toml` as `./gui-experimental`, so the Desktop UI plugin loads from the same Git package. On first start allow the plugin in **Settings → Extensions → Plugins** if OpenCode shows `Waiting for your OK`.
 
 The server package keeps its OpenCode and legacy PsychoScript adapters in TypeScript/JavaScript. Active-time and interval-union calculations run in the packaged Rust `opencode-time-sidecar` over line-oriented stdio RPC when the binary for the host platform is available. Release tags contain the Linux x64 and macOS arm64 sidecars in `dist/sidecar/`; when the binary for the host platform is absent, for example in a Git install on Windows or Intel macOS, the same calculations use the bundled TypeScript implementation. The Desktop UI path in `plugins/time-extension` remains unchanged.
 
-Download `time-extension-opencode-plugin-vX.Y.Z.zip` from [Releases](https://github.com/drode1/opencode-time/releases) or take `plugins/time-extension` from the tag, and copy it to `<data>/plugins/time-extension/`. On macOS `<data>` is `~/Library/Application Support/opencode`. No build is needed. Allow the plugin on first start.
+## Rollback
+
+To roll back, change the versioned tag in the same `git+ssh://` plugin entry in `opencode.json` to a previously published tag, then restart OpenCode. Rollback uses the same Git package and versioned ref, so it needs no manual cloning, no `opencode-desktop --plugin-dir`, and no `rm -rf` plugin deletion. To list published tags without cloning the repository:
+
+```sh
+git ls-remote --tags git@git.eremezov.ru:e.remezov/opencode-time.git 'refs/tags/v*'
+```
 
 ## Development
 
