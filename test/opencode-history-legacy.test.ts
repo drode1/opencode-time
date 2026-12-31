@@ -44,7 +44,11 @@ function harness(histories: Record<string, Message[]>) {
 		};
 	};
 	const signal = { Connect: vi.fn() };
-	const persisted: { markers: Record<string, unknown[]> } = { markers: {} };
+	const persisted: { markers: Record<string, unknown[]>; writes: number } = {
+		markers: {},
+		writes: 0,
+	};
+	const clock = { now: 0 };
 	const services: Record<string, unknown> = {
 		I18n: { T: (key: string) => key },
 		Store: {
@@ -54,6 +58,7 @@ function harness(histories: Record<string, Message[]>) {
 						Get: () => persisted.markers,
 						Set: (v: typeof persisted.markers) => {
 							persisted.markers = v;
+							persisted.writes++;
 						},
 						Changed: signal,
 					};
@@ -67,7 +72,7 @@ function harness(histories: Record<string, Message[]>) {
 			Changed: signal,
 			RoutedChanged: signal,
 		},
-		System: { Now: () => 0, UtcOffset: () => 0 },
+		System: { Now: () => clock.now, UtcOffset: () => 0 },
 		Dialog: {},
 	};
 	type Pill = { show: (props: object) => { label: string } };
@@ -91,6 +96,9 @@ function harness(histories: Record<string, Message[]>) {
 		sessions,
 		requests,
 		fail,
+		persisted,
+		clock,
+		label,
 		async expectLabel(id: string, expected: string) {
 			await vi.waitFor(() => expect(label(id)).toBe(expected));
 		},
@@ -195,4 +203,39 @@ it("requests only execution markers and finishes a long heavy history", async ()
 		"types=user,assistant,compaction,synthetic,idle",
 	);
 	expect(view.requests.length).toBeGreaterThan(40);
+});
+
+it("reads a streaming turn at most every two seconds and its end at once", async () => {
+	const history = [...past, { id: "d-user", type: "user", time: at(30) }];
+	const view = harness({ A: history });
+	await view.expectLabel("A", "7 с");
+	const session = view.sessions.A as { messagesVersion: number };
+	Object.assign(session, { busy: true, status: "busy" });
+	view.clock.now = 30_000;
+	view.change("A");
+	await vi.waitFor(() => expect(view.requests).toHaveLength(1));
+	for (view.clock.now = 30_100; view.clock.now < 34_100; ) {
+		session.messagesVersion++;
+		view.label("A");
+		await new Promise(setImmediate);
+		view.clock.now += 100;
+	}
+	expect(view.requests).toHaveLength(3);
+	Object.assign(session, { busy: false, status: "idle" });
+	history.push({ id: "d-idle", type: "idle", time: at(34) });
+	await view.expectLabel("A", "11 с");
+});
+
+it("saves finished runs only, for the fifty sessions read last", async () => {
+	const histories = Object.fromEntries(
+		Array.from({ length: 52 }, (_, i) => [`S${i}`, [...past]]),
+	);
+	histories.S51?.push({ id: "d-user", type: "user", time: at(30) });
+	const view = harness(histories);
+	for (const id of Object.keys(histories)) await view.expectLabel(id, "7 с");
+	const saved = Object.values(view.persisted.markers);
+	expect(saved).toHaveLength(50);
+	expect(Object.keys(view.persisted.markers)[0]).toContain("S2");
+	expect(saved.map((markers) => markers.length)).toEqual(Array(50).fill(6));
+	expect(saved.at(-1)?.[0]).toMatchObject({ type: "idle", id: "c-idle" });
 });

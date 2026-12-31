@@ -36,6 +36,8 @@ interface HistoryPage {
 type Cutoff = number | { since: number; removed?: string[] };
 interface HistoryState {
 	version: string;
+	status?: string;
+	requestedAt: number;
 	loading: boolean;
 	error: boolean;
 	markers?: Marker[];
@@ -70,6 +72,11 @@ export default plugin.defineWindow((ctx) => {
 	const sessionKey = (session: Session) =>
 		JSON.stringify([session.serverId, session.id]);
 
+	// A running turn changes with every piece of text, the pill needs far less.
+	const RELOAD_MS = 2000;
+	// The saved markers only spare a full read: keep the sessions used last.
+	const SAVED_SESSIONS = 50;
+
 	const histories = new Map<string, HistoryState>();
 	const expanded = new Map<string, boolean>();
 	function history(session: Session): HistoryState {
@@ -78,23 +85,34 @@ export default plugin.defineWindow((ctx) => {
 		const version = JSON.stringify([session.status, session.messagesVersion]);
 		const previous = histories.get(key);
 		let state: HistoryState;
-		if (previous && (previous.version === version || previous.loading)) {
+		if (
+			previous &&
+			(previous.version === version ||
+				previous.loading ||
+				(session.busy &&
+					previous.status === session.status &&
+					Math.abs(system.Now() - previous.requestedAt) < RELOAD_MS))
+		) {
 			state = previous;
 		} else {
-			state = { ...previous, version, loading: true, error: false };
+			state = {
+				...previous,
+				version,
+				status: session.status,
+				requestedAt: system.Now(),
+				loading: true,
+				error: false,
+			};
 			histories.set(key, state);
 			load(session, state.markers ?? markersStore.Get()[key])
 				.then(
 					({ markers, runs }) => {
 						state.markers = markers;
-						markersStore.Set({
-							...markersStore.Get(),
-							[key]: markers,
-						});
 						state.source = runs;
 						state.runs = undefined;
 						state.groupedRuns = undefined;
 						state.days = undefined;
+						save(key, markers);
 					},
 					() => {
 						state.error = true;
@@ -118,14 +136,25 @@ export default plugin.defineWindow((ctx) => {
 		}
 		return state;
 	}
-	// Messages older than a finished run no longer change, so a reload stops
-	// at the newest cached idle marker and keeps everything before it.
-	function pushMarker(markers: Marker[], message: HistoryMessage): Marker[] {
+	// A reload reads the unfinished run anew, so only finished ones are saved:
+	// the store is then written once a run and not with every step.
+	function save(key: string, markers: Marker[]) {
+		const newest = markers.findIndex((marker) => marker.type === "idle");
+		if (newest < 0) return;
+		const { [key]: _, ...others } = markersStore.Get();
+		markersStore.Set(
+			Object.fromEntries([
+				...Object.entries(others).slice(1 - SAVED_SESSIONS),
+				[key, markers.slice(newest)],
+			]),
+		);
+	}
+	function toMarker(message: HistoryMessage): Marker | undefined {
 		const { type, id, time, text, content } = message;
-		if (time?.created == null) return markers;
+		if (time?.created == null) return;
 		const waits =
 			type === "user" || type === "assistant" ? questionWaits(content) : [];
-		return markers.concat({
+		return {
 			type,
 			id: type === "idle" ? id : undefined,
 			at: time.created,
@@ -134,22 +163,26 @@ export default plugin.defineWindow((ctx) => {
 					? text?.trimStart().slice(0, 101).split("\n", 1)[0]?.trim()
 					: undefined,
 			waits,
-		});
+		};
 	}
+	// Messages older than a finished run no longer change, so a reload stops
+	// at the newest cached idle marker and keeps everything before it.
 	async function load(session: Session, known: Marker[] = []) {
 		const anchors = new Map<string, number>();
 		for (const [i, marker] of known.entries())
 			if (marker.id) anchors.set(marker.id, i);
 		let anchor: number | undefined;
 		const scope = { server: session.serverId, directory: session.directory };
-		const base = `/api/session/${server.EncodeUri(session.id)}/message?limit=100&types=${markerTypes}`;
+		// A reload usually needs a few messages, and each brings its full content.
+		const pageSize = () => (cursor || !known.length ? 100 : 20);
+		const base = `/api/session/${server.EncodeUri(session.id)}/message?types=${markerTypes}`;
 		let markers: Marker[] = [];
 		let cursor: string | undefined;
 		const seen = new Set<string>();
 		do {
 			const page: ServerResponse<HistoryPage> = await server.RequestAsync(
 				"GET",
-				base + (cursor ? `&cursor=${server.EncodeUri(cursor)}` : "&order=desc"),
+				`${base}&limit=${pageSize()}${cursor ? `&cursor=${server.EncodeUri(cursor)}` : "&order=desc"}`,
 				undefined,
 				scope,
 			);
@@ -169,8 +202,10 @@ export default plugin.defineWindow((ctx) => {
 					message.type === "compaction" ||
 					message.type === "synthetic" ||
 					message.type === "idle"
-				)
-					markers = pushMarker(markers, message);
+				) {
+					const marker = toMarker(message);
+					if (marker) markers.push(marker);
+				}
 			}
 			cursor = page.json.cursor?.next;
 			if (cursor && seen.has(cursor)) throw Error("Repeated history cursor");
