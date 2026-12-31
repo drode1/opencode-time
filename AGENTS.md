@@ -4,7 +4,7 @@
 
 Репозиторий содержит OpenCode-код. `src/opencode-server.ts` регистрирует инструменты `time_list` и `time_last`, а `plugins/time-extension` содержит плагин OpenCode Desktop.
 
-Не добавляйте в этот репозиторий OMP-точку входа или marketplace. OMP-расширение находится в соседнем репозитории `time-extension`.
+Репозиторий только для OpenCode: точки входа других агентов и marketplace сюда не добавляйте.
 
 ## Проверки
 
