@@ -1,6 +1,5 @@
 import type { OpenCodeClient, SessionMessageInfo } from "@opencode/client";
 import { questionWaits } from "../plugins/time-extension/tracks.js";
-import { timeCoreActiveMs } from "./sidecar.js";
 
 type Idle = Extract<SessionMessageInfo, { type: "idle" }>;
 export type ExecutionMarker =
@@ -92,28 +91,6 @@ export class ExecutionHistory {
 			promptID: this.promptID,
 			waits: this.waits,
 		};
-	}
-
-	totalAt(now: number, since = 0, runningSince?: number): number {
-		const closed = this.completed.reduce(
-			(total, run) =>
-				total +
-				timeCoreActiveMs(Math.max(run.start, since), run.end, run.waits),
-			0,
-		);
-		const lastEnd = this.completed.at(-1)?.end ?? 0;
-		return (
-			closed +
-			timeCoreActiveMs(
-				Math.max(
-					runningSince ?? (this.waits.length ? (this.start ?? now) : now),
-					lastEnd,
-					since,
-				),
-				now,
-				this.waits,
-			)
-		);
 	}
 }
 

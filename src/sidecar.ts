@@ -1,127 +1,89 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { activeMs } from "../plugins/time-extension/tracks.js";
 
 const PROTOCOL = "v1";
-const MAX_OUTPUT_BYTES = 64 * 1024;
-let selectedSidecar: string | undefined;
+const TIMEOUT_MS = 2_000;
 
-export type TimeWait = { start: number; end?: number };
 export type TimeSegment = [start: number, end: number];
 
-function packageRoot(): string {
-	return dirname(dirname(fileURLToPath(import.meta.url)));
-}
+let selectedSidecar: string | undefined;
+let warned = false;
 
-function executableName(): string {
-	return process.platform === "win32"
-		? "opencode-time-sidecar.exe"
-		: "opencode-time-sidecar";
-}
-
-function localSidecarPath(): string | undefined {
-	const root = packageRoot();
-	const executable = executableName();
-	for (const profile of ["release", "debug"]) {
-		const candidates = [
-			join(
-				root,
-				"dist",
-				"sidecar",
-				`${process.platform}-${process.arch}`,
-				executable,
-			),
-			join(root, "rust", "time-core", "target", profile, executable),
-		];
-		for (const path of candidates) {
-			try {
-				accessSync(path, constants.X_OK);
-				return path;
-			} catch {
-				// Try the next packaged or local build.
-			}
+function sidecarPath(): string | undefined {
+	if (selectedSidecar) return selectedSidecar;
+	const root = dirname(dirname(fileURLToPath(import.meta.url)));
+	const executable =
+		process.platform === "win32"
+			? "opencode-time-sidecar.exe"
+			: "opencode-time-sidecar";
+	const platform = `${process.platform}-${process.arch}`;
+	const target = join(root, "rust", "time-core", "target");
+	const configured = process.env.OPENCODE_TIME_SIDECAR?.trim();
+	for (const path of configured
+		? [configured]
+		: [
+				join(root, "dist", "sidecar", platform, executable),
+				join(target, "release", executable),
+				join(target, "debug", executable),
+			]) {
+		try {
+			accessSync(path, constants.X_OK);
+			selectedSidecar = path;
+			return path;
+		} catch {
+			// Try the next packaged or local build.
 		}
 	}
+	if (configured) warn(new Error(`${configured} is not executable`));
 }
 
-function optionalSidecarPath(): string | undefined {
-	if (selectedSidecar) return selectedSidecar;
-	const configured = process.env.OPENCODE_TIME_SIDECAR?.trim();
-	if (configured) {
-		selectedSidecar = configured;
-		return configured;
-	}
-	const path = localSidecarPath();
-	selectedSidecar = path;
-	return path;
+function warn(error: unknown): void {
+	if (warned) return;
+	warned = true;
+	console.warn(
+		`OpenCode Time: the Rust sidecar failed, the TypeScript fallback counts instead: ${error instanceof Error ? error.message : error}`,
+	);
 }
 
-export function resolveTimeSidecarPath(): string {
-	const path = optionalSidecarPath();
-	if (!path)
-		throw new Error(
-			"OpenCode Time Rust sidecar is unavailable; install a package containing the platform binary",
+/** One process start for the whole request: a line in, a line out. */
+function run(path: string, input: string, signal: AbortSignal) {
+	return new Promise<string>((resolve, reject) => {
+		const child = execFile(
+			path,
+			[],
+			{
+				encoding: "utf8",
+				timeout: TIMEOUT_MS,
+				killSignal: "SIGKILL",
+				signal,
+				windowsHide: true,
+			},
+			(error, stdout) => (error ? reject(error) : resolve(stdout)),
 		);
-	return path;
+		// A sidecar that exits early breaks the pipe; its exit is reported above.
+		child.stdin?.on("error", () => {});
+		child.stdin?.end(input);
+	});
 }
 
-function call(
-	command: string,
-	fields: string[],
-	fallback: () => number,
-): number {
-	const path = optionalSidecarPath();
-	if (!path) return fallback();
-	const request = `${[PROTOCOL, command, ...fields].join("\t")}\n`;
-	let output: string;
-	try {
-		output = execFileSync(path, [], {
-			input: request,
-			encoding: "utf8",
-			maxBuffer: MAX_OUTPUT_BYTES,
-			timeout: 2_000,
-			windowsHide: true,
-			stdio: ["pipe", "pipe", "pipe"],
-		});
-	} catch (error) {
-		throw new Error("OpenCode Time Rust sidecar failed to execute", {
-			cause: error,
-		});
-	}
-	const lines = output.trim().split(/\r?\n/).filter(Boolean);
-	if (lines.length !== 1)
-		throw new Error("OpenCode Time Rust sidecar returned an invalid response");
-	const line = lines[0];
-	if (!line)
-		throw new Error("OpenCode Time Rust sidecar returned an empty response");
-	const response = line.split("\t");
-	if (response[0] !== PROTOCOL)
-		throw new Error(
-			"OpenCode Time Rust sidecar returned an unsupported protocol",
-		);
-	if (response[1] === "error")
-		throw new Error(
-			response[2] ?? "OpenCode Time Rust sidecar rejected the request",
-		);
-	if (response[1] !== "ok" || response[2] !== command || response.length !== 4)
-		throw new Error(
-			"OpenCode Time Rust sidecar returned an invalid response status",
-		);
-	const value = Number(response[3]);
-	if (!Number.isSafeInteger(value) || value < 0)
-		throw new Error("OpenCode Time Rust sidecar returned an invalid duration");
-	return value;
+function parse(line: string): number {
+	const [protocol, status, command, value, ...rest] = line.split("\t");
+	const total = Number(value);
+	if (
+		protocol !== PROTOCOL ||
+		status !== "ok" ||
+		command !== "union-ms" ||
+		rest.length ||
+		!Number.isSafeInteger(total) ||
+		total < 0
+	)
+		throw new Error(`invalid response: ${line.slice(0, 200)}`);
+	return total;
 }
 
-function integer(value: number, name: string): string {
-	if (!Number.isSafeInteger(value))
-		throw new Error(`${name} must be a safe integer`);
-	return String(value);
-}
-
-function jsUnionMs(segments: readonly TimeSegment[]): number {
+function unionMs(segments: readonly TimeSegment[]): number {
 	let cursor = Number.NEGATIVE_INFINITY;
 	let total = 0;
 	for (const [start, end] of [...segments].sort((a, b) => a[0] - b[0])) {
@@ -131,27 +93,36 @@ function jsUnionMs(segments: readonly TimeSegment[]): number {
 	return total;
 }
 
-export function timeCoreActiveMs(
-	start: number,
-	end: number,
-	waits: readonly TimeWait[] = [],
-): number {
-	const fields = [
-		integer(start, "start"),
-		integer(end, "end"),
-		String(waits.length),
-	];
-	for (const wait of waits) {
-		fields.push(integer(wait.start, "wait.start"));
-		fields.push(wait.end === undefined ? "-" : integer(wait.end, "wait.end"));
+/** The length of the union of every group, overlaps counted once. */
+export async function timeCoreUnions(
+	groups: readonly (readonly TimeSegment[])[],
+	signal: AbortSignal,
+): Promise<number[]> {
+	const path = groups.length ? sidecarPath() : undefined;
+	// The sidecar counts in whole milliseconds only.
+	if (
+		!path ||
+		!groups.every((group) => group.flat().every(Number.isSafeInteger))
+	)
+		return groups.map(unionMs);
+	try {
+		const output = await run(
+			path,
+			groups
+				.map(
+					(group) =>
+						`${[PROTOCOL, "union-ms", group.length, ...group.flat()].join("\t")}\n`,
+				)
+				.join(""),
+			signal,
+		);
+		const lines = output.trimEnd().split(/\r?\n/);
+		if (lines.length !== groups.length)
+			throw new Error(`${lines.length} answers to ${groups.length} requests`);
+		return lines.map(parse);
+	} catch (error) {
+		signal.throwIfAborted();
+		warn(error);
+		return groups.map(unionMs);
 	}
-	return call("active-ms", fields, () => activeMs(start, end, waits));
-}
-
-export function timeCoreUnionMs(segments: readonly TimeSegment[]): number {
-	const fields = [String(segments.length)];
-	for (const [start, end] of segments) {
-		fields.push(integer(start, "segment.start"), integer(end, "segment.end"));
-	}
-	return call("union-ms", fields, () => jsUnionMs(segments));
 }

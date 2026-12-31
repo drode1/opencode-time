@@ -5,10 +5,6 @@ contract = "1.23"
 description = "Time tracking for sessions"
 
 [[stores]]
-name = "tracks"
-scope = "session"
-
-[[stores]]
 name = "cutoffs"
 
 [[stores]]

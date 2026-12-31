@@ -9,15 +9,14 @@ import {
 	clip,
 	loadSessionSegments,
 	loadSubagentSegments,
-	type Segment,
-	unionMs,
 } from "./opencode-subagents.js";
+import { type TimeSegment as Segment, timeCoreUnions } from "./sidecar.js";
 import {
 	linksFromPrompt,
 	titleFromPrompt,
 	titleFromSessionName,
 } from "./title.js";
-import type { Interval } from "./types.js";
+import type { Track } from "./types.js";
 
 type SessionReader = Pick<Plugin.Context, "session">["session"];
 type TimeTool = "time_list" | "time_last";
@@ -67,6 +66,22 @@ async function loadPrompt(
 		signal.throwIfAborted();
 		return undefined;
 	}
+}
+
+// The runs and the work of the root come from the same pages: ask once, so that
+// both also see the same moment.
+function readOnce(
+	message: OpenCodeClient["message"],
+): OpenCodeClient["message"] {
+	const pages = new Map<string, ReturnType<typeof message.list>>();
+	return {
+		list(input, options) {
+			const key = input.cursor ?? "";
+			const page = pages.get(key) ?? message.list(input, options);
+			pages.set(key, page);
+			return page;
+		},
+	};
 }
 
 async function loadRootHistory(
@@ -189,8 +204,9 @@ async function report(
 	signal: AbortSignal,
 	page: { offset?: number; limit?: number },
 ): Promise<string> {
-	const history = client.message
-		? await loadRootHistory(client.message, session, cache, signal)
+	const message = client.message && readOnce(client.message);
+	const history = message
+		? await loadRootHistory(message, session, cache, signal)
 		: new ExecutionHistory();
 	if (!client.message) {
 		const messages = await client.session.context(
@@ -208,26 +224,6 @@ async function report(
 			}
 		}
 	}
-	const toInterval = (
-		run: NonNullable<typeof history.open> & { end?: number },
-		prompt: PromptDetails | undefined,
-	): Interval => ({
-		id: run.id ?? `${session.id}:${run.start}`,
-		sessionId: session.id,
-		rootSessionId: session.id,
-		agentId: session.id,
-		agentKind: "main",
-		parentIntervalId: null,
-		parentAgentId: null,
-		title:
-			prompt?.title ?? titleFromSessionName(session.title ?? "", session.id),
-		...(prompt?.links.length ? { links: prompt.links } : {}),
-		generation: 0,
-		startedAt: new Date(run.start).toISOString(),
-		endedAt:
-			run.end === undefined ? undefined : new Date(run.end).toISOString(),
-		monoStart: 0,
-	});
 	const { offset = 0, limit = 15 } = page;
 	if (
 		!Number.isSafeInteger(offset) ||
@@ -260,9 +256,9 @@ async function report(
 				)
 			: { segments: [] as Segment[], loaded: new Set([session.id]) };
 	const rootWork =
-		client.message && first && end > begin
+		message && first && end > begin
 			? await loadRootWork(
-					client,
+					{ ...client, message },
 					session,
 					cache,
 					delegated.loaded,
@@ -276,37 +272,43 @@ async function report(
 			.slice(begin, end)
 			.map((run) => loadPrompt(client.sessions, session.id, run, signal)),
 	);
+	// Older turns are not listed: drop their steps before the pass for each run.
+	const since = first?.start ?? now;
+	const rootSteps = rootWork && clip(rootWork, since, Infinity);
+	const delegatedSteps = clip(delegated.segments, since, Infinity);
 	// Subagent time belongs to the root run it falls after, up to the next one.
-	let openMs = 0;
-	const intervals = runs.slice(begin, end).map((run, index): Interval => {
+	const work = runs.slice(begin, end).map((run, index) => {
 		const next = runs[begin + index + 1]?.start ?? now;
-		const own: Segment[] = rootWork
-			? clip(rootWork, run.start, next)
+		const own: Segment[] = rootSteps
+			? clip(rootSteps, run.start, next)
 			: activeSegments(run.start, run.end ?? now, run.waits);
-		const extra: Segment[] = clip(delegated.segments, run.start, next);
-		const ms = unionMs([...own, ...extra]);
-		const interval = toInterval(run, prompts[index]);
-		if (run.end === undefined) {
-			openMs = ms;
-			return interval;
-		}
+		const extra: Segment[] = clip(delegatedSteps, run.start, next);
+		return { run, extra, all: own.concat(extra) };
+	});
+	const totals = await timeCoreUnions(
+		work.map(({ all }) => all),
+		signal,
+	);
+	const tracks = work.map(({ run, extra }, index): Track => {
+		const prompt = prompts[index];
 		const last = extra.reduce(
 			(latest, [, stop]) => Math.max(latest, stop),
-			run.end,
+			run.end ?? now,
 		);
 		return {
-			...interval,
-			endedAt: new Date(last).toISOString(),
-			durationMs: ms,
+			id: run.id ?? `${session.id}:${run.start}`,
+			title:
+				prompt?.title ?? titleFromSessionName(session.title ?? "", session.id),
+			links: prompt?.links,
+			startedAt: new Date(run.start).toISOString(),
+			endedAt: run.end === undefined ? undefined : new Date(last).toISOString(),
+			durationMs: totals[index] ?? 0,
 		};
 	});
-	const latest = intervals.at(-1);
+	const latest = tracks.at(-1);
 	const text =
 		tool === "time_list"
-			? formatTracksList(intervals, {
-					refOffset: offset,
-					openElapsedMs: () => openMs,
-				})
+			? formatTracksList(tracks, offset)
 			: latest
 				? formatLastTrack(latest)
 				: "Нет треков";

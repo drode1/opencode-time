@@ -2,9 +2,7 @@ import type { OpenCodeClient, SessionMessageInfo } from "@opencode/client";
 import { questionWaits } from "../plugins/time-extension/tracks.js";
 import { digest, type SessionCache } from "./opencode-cache.js";
 import type { ExecutionHistory } from "./opencode-history.js";
-import { type TimeSegment, timeCoreUnionMs } from "./sidecar.js";
-
-export type Segment = [start: number, end: number];
+import type { TimeSegment as Segment } from "./sidecar.js";
 
 type Waits = NonNullable<ExecutionHistory["open"]>["waits"];
 
@@ -33,10 +31,6 @@ export function clip(
 		const clipped: Segment = [Math.max(start, from), Math.min(end, to)];
 		return clipped[1] > clipped[0] ? [clipped] : [];
 	});
-}
-
-export function unionMs(segments: readonly Segment[]): number {
-	return timeCoreUnionMs(segments as readonly TimeSegment[]);
 }
 
 type Message = Extract<SessionMessageInfo, { type: "assistant" }>;
