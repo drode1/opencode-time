@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use std::io::{self, BufRead, Write};
-use time_core::{Segment, Wait, active_ms, union_ms};
+use time_core::{Segment, union_ms};
 
 const PROTOCOL: &str = "v1";
 
@@ -24,50 +24,17 @@ fn handle_request(line: &str) -> String {
         return error_response("unsupported protocol");
     }
     match fields.next() {
-        Some("active-ms") => active_request(fields),
         Some("union-ms") => union_request(fields),
         Some(_) => error_response("unsupported command"),
         None => error_response("missing command"),
     }
 }
 
-fn active_request<'a>(mut fields: impl Iterator<Item = &'a str>) -> String {
-    let (Some(start), Some(end), Some(count)) = (
-        parse_i64(fields.next()),
-        parse_i64(fields.next()),
-        parse_usize(fields.next()),
-    ) else {
-        return error_response("invalid active-ms fields");
-    };
-    let mut waits = Vec::with_capacity(count);
-    for _ in 0..count {
-        let (Some(wait_start), Some(wait_end)) = (parse_i64(fields.next()), fields.next()) else {
-            return error_response("invalid wait fields");
-        };
-        let end = if wait_end == "-" {
-            None
-        } else {
-            match wait_end.parse().ok() {
-                Some(value) => Some(value),
-                None => return error_response("invalid wait end"),
-            }
-        };
-        waits.push(Wait {
-            start: wait_start,
-            end,
-        });
-    }
-    if fields.next().is_some() {
-        return error_response("unexpected active-ms fields");
-    }
-    ok_response("active-ms", active_ms(start, end, &waits))
-}
-
 fn union_request<'a>(mut fields: impl Iterator<Item = &'a str>) -> String {
     let Some(count) = parse_usize(fields.next()) else {
         return error_response("invalid union-ms count");
     };
-    let mut segments = Vec::with_capacity(count);
+    let mut segments = Vec::new();
     for _ in 0..count {
         let (Some(start), Some(end)) = (parse_i64(fields.next()), parse_i64(fields.next())) else {
             return error_response("invalid segment fields");
