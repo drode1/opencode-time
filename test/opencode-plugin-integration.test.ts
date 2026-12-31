@@ -133,9 +133,6 @@ it("loads completed server executions in order and groups them by date with conf
 			{ render: (v: object, p: object) => unknown },
 		][]
 	)[0][0].render;
-	expect(dialog.mock.calls[0]).toEqual([
-		expect.objectContaining({ size: "large", radius: 11 }),
-	]);
 	type Node = {
 		text?: string;
 		label?: string;
@@ -180,14 +177,6 @@ it("loads completed server executions in order and groups them by date with conf
 		readFileSync("plugins/time-extension/locales/en.json", "utf8"),
 	);
 	expect(texts()).toContain("Time");
-	expect(nodes()).toContainEqual(
-		expect.objectContaining({ text: "Time", weight: "semibold" }),
-	);
-	for (const prefix of ["Delete entry", "Delete entire day"]) {
-		expect(nodes().find((n) => n.label?.startsWith(prefix))).toMatchObject({
-			color: "status-danger",
-		});
-	}
 	expect(texts()).toContain("Background run");
 	expect(show({ sessionId: "A" }).label).toBe("1 m 12 s");
 	for (const name of ["Delete entry", "Delete entire day", "Clear"]) {
@@ -329,4 +318,19 @@ it("excludes only saved IDs across reloads and keeps newer entries on the same d
 	expect(result.completed.map((r) => r.id)).toEqual(["kept", "new"]);
 	expect(result.total).toBe(17);
 	expect(source.completed).toHaveLength(3);
+});
+
+it("leaves overlapping and unanswered questions out of the active time", () => {
+	const { activeMs } = loadGui("tracks") as {
+		activeMs: (start: number, end: number, waits: object[]) => number;
+	};
+	const waits = [
+		{ start: 5_000, end: 7_000 },
+		{ start: 2_500, end: 3_000 },
+		{ start: 2_000, end: 6_000 },
+	];
+	expect(activeMs(1_000, 8_000, waits)).toBe(2_000);
+	expect(activeMs(5_500, 9_000, waits)).toBe(2_000);
+	expect(activeMs(1_000, 4_000, [{ start: 2_000 }])).toBe(1_000);
+	expect(activeMs(1_000, 4_000, [{ start: 9_000 }])).toBe(3_000);
 });

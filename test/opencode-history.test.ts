@@ -1,84 +1,86 @@
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import {
 	ExecutionHistory,
 	type ExecutionMarker,
 } from "../src/opencode-history.js";
 
-const prompt = (created: number): ExecutionMarker => ({
+const prompt = (created: number, text?: string): ExecutionMarker => ({
 	type: "user",
 	time: { created },
+	text,
 });
 const idle = (
 	created: number,
 	outcome: "succeeded" | "failed" | "interrupted" = "succeeded",
 ): ExecutionMarker => ({ type: "idle", time: { created }, outcome });
 
-describe("OpenCode execution history", () => {
-	it("identifies service-triggered runs without labelling user runs or changing durations", () => {
-		const history = new ExecutionHistory();
-		history.record({ type: "synthetic", time: { created: 500 } });
-		history.record({ type: "assistant", time: { created: 1_000 } });
-		history.record(idle(4_000));
-		history.record({ type: "synthetic", time: { created: 9_000 } });
-		history.record(prompt(10_000));
-		history.record(idle(12_000));
+it("marks runs that no user started", () => {
+	const history = new ExecutionHistory();
+	history.record({ type: "synthetic", time: { created: 500 } });
+	history.record({ type: "assistant", time: { created: 1_000 } });
+	history.record(idle(4_000));
+	history.record({ type: "synthetic", time: { created: 9_000 } });
+	history.record(prompt(10_000));
+	history.record(idle(12_000));
 
-		expect(history.completed.map(({ background }) => background)).toEqual([
-			true,
-			false,
-		]);
-		expect(history.totalAt(12_000)).toBe(5_000);
-	});
-
-	it("excludes idle gaps and closes interrupted or failed executions", () => {
-		const history = new ExecutionHistory();
-		history.record(prompt(1_000));
-		history.record(idle(4_000));
-		history.record(prompt(10_000));
-		history.record(idle(12_000, "interrupted"));
-		history.record(prompt(13_000));
-		history.record(idle(14_000, "failed"));
-
-		expect(history.totalAt(20_000)).toBe(6_000);
-	});
-
-	it("counts an open execution after reset without changing the stored history", () => {
-		const history = new ExecutionHistory();
-		history.record(prompt(1_000));
-		history.record(idle(3_000));
-
-		expect(history.totalAt(8_000, 6_000, 5_000)).toBe(2_000);
-		history.record(prompt(5_000));
-		history.record(idle(9_000));
-		expect(history.totalAt(12_000, 6_000)).toBe(3_000);
-		expect(history.totalAt(12_000)).toBe(6_000);
-	});
-
-	it("keeps one interval when a steering prompt arrives during an execution", () => {
-		const history = new ExecutionHistory();
-		history.record(idle(500));
-		history.record(prompt(1_000));
-		history.record(prompt(10_000));
-		history.record(idle(12_000));
-
-		expect(history.totalAt(15_000)).toBe(11_000);
-	});
+	expect(history.completed).toMatchObject([
+		{ start: 1_000, end: 4_000, background: true },
+		{ start: 10_000, end: 12_000, background: false },
+	]);
 });
 
-it("freezes during the question and excludes overlapping waits after an answer and reset", () => {
+it("ends a run at any idle marker and leaves the pauses out", () => {
 	const history = new ExecutionHistory();
-	history.record(prompt(1000));
+	history.record(idle(500));
+	history.record(prompt(1_000));
+	history.record(idle(4_000));
+	history.record(prompt(10_000));
+	history.record(idle(12_000, "interrupted"));
+	history.record(prompt(13_000));
+	history.record(idle(14_000, "failed"));
+
+	expect(history.completed).toMatchObject([
+		{ start: 1_000, end: 4_000 },
+		{ start: 10_000, end: 12_000, outcome: "interrupted" },
+		{ start: 13_000, end: 14_000, outcome: "failed" },
+	]);
+	expect(history.open).toBeUndefined();
+});
+
+it("keeps one run and its first prompt when a steering prompt arrives", () => {
+	const history = new ExecutionHistory();
+	history.record(prompt(1_000, "first"), "m1");
+	history.record(prompt(10_000, "steering"), "m2");
+	expect(history.open).toMatchObject({ start: 1_000, promptID: "m1" });
+	history.record(idle(12_000));
+
+	expect(history.completed).toMatchObject([
+		{ start: 1_000, end: 12_000, id: "m1", prompt: "first" },
+	]);
+});
+
+it("collects the waits for answers of its own run only", () => {
+	const history = new ExecutionHistory();
+	const wait = { ran: 2_000, completed: 6_000 };
+	history.record(prompt(1_000));
 	history.record({
 		type: "assistant",
-		time: { created: 1200 },
+		time: { created: 1_200 },
 		content: [
-			{ type: "tool", name: "question", time: { ran: 2000, completed: 6000 } },
-			{ type: "tool", name: "ask", time: { ran: 5000, completed: 7000 } },
+			{ type: "tool", name: "question", time: wait },
+			{ type: "tool", name: "ask", time: { ran: 7_000 } },
+			{ type: "tool", name: "bash", time: { ran: 1_500, completed: 1_800 } },
 		],
 	});
-	expect(history.totalAt(4000, 0, 1000)).toBe(1000);
-	expect(history.totalAt(6500, 0, 1000)).toBe(1000);
-	history.record(idle(8000));
-	expect(history.totalAt(9000)).toBe(2000);
-	expect(history.totalAt(9000, 5500)).toBe(1000);
+	history.record(idle(8_000));
+	history.record(prompt(9_000));
+	history.record(idle(9_500));
+
+	expect(history.completed.map(({ waits }) => waits)).toEqual([
+		[
+			{ start: 2_000, end: 6_000 },
+			{ start: 7_000, end: undefined },
+		],
+		[],
+	]);
 });
