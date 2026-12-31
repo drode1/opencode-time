@@ -32,7 +32,7 @@ Install and update the plugin from the Git package in `opencode.json` over SSH w
 
 Do not clone or copy plugin files manually, do not install with `opencode-desktop --plugin-dir`, and do not remove plugin directories to upgrade.
 
-The timer shows active time for the session. Expand a day to see individual runs. After confirmation, × removes a run or day and Clear resets the local session log. Messages and server-side history stay intact. Click it or run `/time` to open the history. The agent gets the `time_list` and `time_last` tools, which read the root session history through the local OpenCode service. `time_list` returns 15 newest tracks by default. Use `offset` and `limit` (1–100) for older tracks; refs keep their positions in the full snapshot.
+The timer shows active time for the session. Expand a day to see individual runs. After confirmation, × removes a run or day and Clear resets the local session log. Messages and server-side history stay intact. Click it or run `/time` to open the history. For the 50 sessions read last, Desktop keeps the timestamps of finished runs and the first line of their prompts (up to 100 characters), so it rereads only new messages. The agent gets the `time_list` and `time_last` tools, which read the root session history through the local OpenCode service. `time_list` returns 15 newest tracks by default. Use `offset` and `limit` (1–100) for older tracks; refs keep their positions in the full snapshot.
 
 The machine-readable output includes the existing title, status, duration, timestamps, id and agent fields. When the originating prompt contains HTTP(S) links, both tools add `links=<url> <url>` with up to 10 deduplicated links; credentials and query values that look like secrets are removed.
 
@@ -44,7 +44,7 @@ To avoid rereading long histories, the tools keep a cache in their own SQLite fi
 
 The package exports `plugins/time-extension/plugin.toml` as `./gui-experimental`, so the Desktop UI plugin loads from the same Git package. On first start allow the plugin in **Settings → Extensions → Plugins** if OpenCode shows `Waiting for your OK`.
 
-The server package keeps its OpenCode adapters in TypeScript. Active-time and interval-union calculations run in the packaged Rust `opencode-time-sidecar` over line-oriented stdio RPC when the binary for the host platform is available. Release tags contain the Linux x64 and macOS arm64 sidecars in `dist/sidecar/`; when the binary for the host platform is absent, for example in a Git install on Windows or Intel macOS, the same calculations use the bundled TypeScript implementation. The desktop screens in `plugins/time-extension` are TSX for Psychoscript, OpenCode Desktop's JavaScript engine: the app reads `init.tsx` and `tracks.ts` as they are, so nothing is built.
+The server package keeps its OpenCode adapters in TypeScript. The time of every track, the union of its intervals, is counted in the packaged Rust `opencode-time-sidecar` over line-oriented stdio RPC, with one start per tool call, when the binary for the host platform is available. Release tags contain the Linux x64 and macOS arm64 sidecars in `dist/sidecar/`; when the binary for the host platform is absent, for example in a Git install on Windows or Intel macOS, or does not start and answer within 2 seconds, the bundled TypeScript implementation counts instead. The desktop screens in `plugins/time-extension` are TSX for Psychoscript, OpenCode Desktop's JavaScript engine: the app reads `init.tsx` and `tracks.ts` as they are, so nothing is built.
 
 ## Rollback
 
