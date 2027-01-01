@@ -1,4 +1,4 @@
-# Time
+# Time for OpenCode
 
 Time tracking for sessions
 
