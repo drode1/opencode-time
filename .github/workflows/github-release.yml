@@ -2,15 +2,15 @@ name: GitHub CI and Release
 
 on:
   push:
-    tags: ['v*']
+    tags: ["v*"]
   pull_request:
   schedule:
     # The mirror can deliver a tag without starting this workflow.
-    - cron: '17 3 * * *'
+    - cron: "17 3 * * *"
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing vX.Y.Z tag (leave empty to check the current revision)'
+        description: "Existing vX.Y.Z tag (leave empty to check the current revision)"
         required: false
         type: string
 
