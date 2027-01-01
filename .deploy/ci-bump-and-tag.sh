@@ -138,14 +138,6 @@ if [[ -n $current_tag_ref ]]; then
 	"$ROOT/.deploy/bump-version.sh" "$version"
 fi
 
-npm run bundle:release
-[[ -x dist/sidecar/linux-x64/opencode-time-sidecar ]] || die 'не собран linux-x64 sidecar'
-pack_dir=$(mktemp -d)
-trap 'rm -rf -- "$pack_dir"' EXIT
-npm pack --ignore-scripts --pack-destination "$pack_dir" >/dev/null
-archive=$(find "$pack_dir" -maxdepth 1 -type f -name '*.tgz' -print -quit)
-[[ -n $archive ]] || die 'не найден архив пакета'
-tar -tzf "$archive" | grep -Fx 'package/dist/sidecar/linux-x64/opencode-time-sidecar' >/dev/null || die 'в архиве пакета нет linux-x64 sidecar'
 mapfile -d '' -t stage_paths < <(python3 "$MANIFEST" paths "$ROOT" "$CONFIG")
 for path in "${stage_paths[@]}"; do
 	[[ -e $path ]] || die "не найден файл выпуска: ${path}"

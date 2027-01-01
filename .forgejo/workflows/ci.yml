@@ -31,9 +31,21 @@ jobs:
         run: |
           set -euo pipefail
           npm run check
-          npm pack --dry-run --ignore-scripts
+          npm pack --dry-run --ignore-scripts --json | grep -F '"dist/sidecar/linux-x64/opencode-time-sidecar"'
           git diff --check
+      - name: Hand the built files over to the release
+        if: github.event_name == 'push'
+        run: tar -cf /tmp/dist.tar dist
+      - uses: https://code.forgejo.org/forgejo/upload-artifact@16871d9e8cfcf27ff31822cac382bbb5450f1e1e # v4
+        if: github.event_name == 'push'
+        with:
+          name: dist
+          path: /tmp/dist.tar
+          if-no-files-found: error
+          # Forgejo rounds down the remaining days: an artifact with one day can expire immediately.
+          retention-days: 2
 
+  # Validate has already checked this commit: here it only gets a version, a tag, and a release.
   release:
     name: Release
     needs: validate
@@ -48,18 +60,17 @@ jobs:
     container:
       image: node:26-bookworm
     steps:
-      - name: Install system tools
-        run: |
-          set -euo pipefail
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends bash ca-certificates curl git python3
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: true
-      - name: Install locked dependencies
-        run: bash .deploy/setup-ci.sh
+      - uses: https://code.forgejo.org/forgejo/download-artifact@d8d0a99033603453ad2255e58720b460a0555e1e # v4
+        with:
+          name: dist
+          path: /tmp
+      - name: Take the files built and tested in Validate
+        run: tar -xf /tmp/dist.tar
       - name: Bump, tag, and publish release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
